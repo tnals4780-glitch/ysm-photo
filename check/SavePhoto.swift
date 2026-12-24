@@ -15,7 +15,12 @@ final class SavePhoto: XCTestCase {
         save.tap()
         // 느린 시뮬레이터에서는 공유 창이 늦게 찬다. 다 찰 때까지 다른 곳을 만지지 않는다.
         let image = item(safari, ["Save Image"])
-        if !image.waitForExistence(timeout: 90) {
+        // iOS 26 사파리의 안내 풍선이 떠 있으면 첫 터치는 풍선만 닫는다. 공유 창이 없을 때만 다시 누른다.
+        for _ in 0..<2 where !image.waitForExistence(timeout: 40) && !safari.otherElements["ActivityListView"].exists && save.isHittable {
+            print("tap save again")
+            save.tap()
+        }
+        if !image.waitForExistence(timeout: 60) {
             let more = item(safari, ["View More"])
             if more.exists { more.tap() }
         }

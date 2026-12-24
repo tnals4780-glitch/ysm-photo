@@ -60,7 +60,9 @@ try {
   say(`꾸민 사진 ${got.length}바이트 ${decode(made, out).join('x')}`);
   const before = new Set(files()); say(`저장 전 사진 앱 파일 ${before.size}개`);
   let n = 0; shots = setInterval(() => spawn('xcrun', ['simctl', 'io', device.udid, 'screenshot', '--type=jpeg', path.join(out, `tap-${String(++n).padStart(2, '0')}.jpg`)], { stdio: 'ignore' }), 8000);
-  const test = await new Promise(r => spawn('bash', ['check/save-photo.sh', device.udid, out], { stdio: 'inherit', timeout: 900000 }).on('exit', r));
+  const touch = () => new Promise(r => spawn('bash', ['check/save-photo.sh', device.udid, out], { stdio: 'inherit', timeout: 900000 }).on('exit', r));
+  let test = await touch();   // 터치 도구가 사파리에 붙지 못하면 아무것도 누르지 않은 것이다. 그때만 다시 한다
+  for (let i = 0; i < 2 && test !== 0 && /Failed to (launch|activate|get)|Timed out attempting to launch/.test(fs.readFileSync(path.join(out, 'native.log'), 'utf8')); i++) { say('참고: 터치 도구가 사파리에 붙지 못해 다시 한다'); fs.rmSync(path.join(out, 'native'), { recursive: true, force: true }); await wait(10000); test = await touch(); }
   clearInterval(shots); say('진짜 터치 시험 종료 코드 ' + test);
   let fresh = []; for (let i = 0; i < 20 && !fresh.length; i++) { await wait(1000); fresh = files().filter(f => !before.has(f)); }
   simctl('io', device.udid, 'screenshot', path.join(out, 'after-save.png'));
