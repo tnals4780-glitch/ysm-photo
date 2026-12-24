@@ -22,8 +22,8 @@
 <link rel="icon" href="assets/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <link rel="stylesheet" href="vendor/fonts/fonts.css">
-<link rel="stylesheet" href="css-524c82c3/app.css">
-<script type="module" src="js-524c82c3/app.js"></script>
+<link rel="stylesheet" href="css-ae914598/app.css">
+<script type="module" src="js-ae914598/app.js"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -68,6 +68,7 @@
 <section id="shoot" class="screen work shoot" hidden>
   <header class="bar">
     <button class="tool back" type="button" data-back><svg class="ico" aria-hidden="true"><use href="#i-back"/></svg><span>처음으로</span></button>
+    <span class="retake-pic" id="retake-pic"></span>
     <h1 class="sr" tabindex="-1">촬영</h1>
     <button class="tool push" id="to-pick" type="button" hidden></button>
   </header>
@@ -109,7 +110,7 @@
       <button class="main" id="fire" type="button" disabled><span>촬영 시작</span></button>
       <button class="btn" id="stop" type="button" hidden>그만 찍기</button>
     </div>
-    <p class="note" id="shoot-note"><span id="shoot-say">5초마다 6장을 찍고 4장을 골라요.</span> <span id="shape-say" hidden>작은 세 컷은 가운데만 나와요.</span></p>
+    <p class="note" id="shoot-note"><span id="shoot-say">5초마다 6장을 찍고 4장을 골라요.</span> <span id="shape-say" hidden>작은 세 컷은 가운데만 나와요.</span> <span id="fill-say" hidden>지금 고르러 가면 같은 사진으로 네 칸을 채워요.</span></p>
   </div>
 </section>
 
@@ -119,7 +120,7 @@
   </header>
   <div class="stage"><canvas id="pick-view" role="img" aria-label="고른 사진으로 만든 네컷 미리보기"></canvas></div>
   <div class="panel">
-    <div class="panel-head"><h1 tabindex="-1">사진 고르기</h1><p id="pick-note"></p></div>
+    <div class="panel-head"><h1 tabindex="-1">사진 고르기</h1><p id="pick-note"></p><button class="btn" id="undo-shot" type="button" hidden>이전 사진으로</button></div>
     <ul class="shots" id="shots"></ul>
     <div class="panel-foot"><button class="btn" id="add-files" type="button">사진 추가</button><button class="main" id="to-deco" type="button"><span>꾸미러 가기</span></button></div>
   </div>
@@ -130,10 +131,12 @@
     <button class="tool back" type="button" data-back aria-label="사진 고르기로 돌아가기"><svg class="ico" aria-hidden="true"><use href="#i-back"/></svg></button>
     <h1 class="sr" tabindex="-1">꾸미기</h1>
     <button class="tool" id="undo" type="button" disabled><svg class="ico" aria-hidden="true"><use href="#i-undo"/></svg><span>되돌리기</span></button>
+    <button class="tool" id="forward" type="button" aria-label="다시 하기" disabled><svg class="ico" aria-hidden="true"><use href="#i-undo"/></svg><span>다시 하기</span></button>
     <button class="main small push" id="finish" type="button"><span>완성하기</span></button>
   </header>
   <div class="stage" id="deco-stage">
-    <div class="paper" id="paper"><canvas id="deco-view" role="img" aria-label="꾸미는 중인 네컷"></canvas></div>
+    <div class="paper" id="paper"><canvas id="deco-view" role="img" aria-label="꾸미는 중인 네컷"></canvas><i class="ring" id="ring" aria-hidden="true" hidden></i></div>
+    <p class="tip" id="tip" aria-hidden="true" hidden><span><b>사진을</b> <b>누르면</b><br> <b>한 장씩</b> <b>꾸며요</b></span></p>
     <div class="zoom" id="zoom" role="group" aria-label="화면 크기">
       <button id="zoom-out" type="button" aria-label="화면 축소">−</button><button id="zoom-fit" type="button" aria-label="기본 크기로">100%</button><button id="zoom-in" type="button" aria-label="화면 확대">+</button>
     </div>
