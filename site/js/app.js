@@ -153,7 +153,12 @@ function addShot(blob, mirror, clip) {
   if (picks.length < 4) picks.push(s.id);
   return s;
 }
-function dropShot(s) { URL.revokeObjectURL(s.url); if (s.canvas) s.canvas.width = 0; if (s.person) s.person.width = 0; }
+function dropShot(s) { if (undo?.s === s) dropUndo(); URL.revokeObjectURL(s.url); dropWork(s); }
+const dropWork = s => { for (const c of [s.canvas, s.person]) if (c) c.width = 0; };
+// 다시 찍기 바로 전의 사진 한 장. 고르기에서 한 번 되돌릴 수 있다
+let undo = null;
+function dropUndo() { if (undo) URL.revokeObjectURL(undo.was.url); undo = null; }
+function swapPhoto(s, photo) { dropWork(s); Object.assign(s, photo, { canvas: null, faces: null, person: undefined, rev: (s.rev ?? 0) + 1 }); }
 
 /* ---- 촬영 ---- */
 let cam = null, camTry = 0, clipTimer = 0, burst = null, reel = [], facing = 'user';
@@ -170,7 +175,7 @@ function savedTimer(v) {
   } catch {}
 }
 
-for (const [id, L] of Object.entries(LAYOUTS)) $('shoot-layout').append(radio('layout', id, id === doc.layout, () => { doc.layout = id; syncShoot(); fitFinder(); }, shapeOf(L), el('span', { className: 'nm' }, L.name)));
+for (const [id, L] of Object.entries(LAYOUTS)) $('shoot-layout').append(radio('layout', id, id === doc.layout, () => { doc.layout = id; syncShoot(); }, shapeOf(L), el('span', { className: 'nm' }, L.name)));
 for (const n of [3, 5, 10]) $('shoot-timer').append(radio('timer', n, n === timer, () => { timer = n; savedTimer(n); syncShoot(); }, el('span', {}, `${n}초`)));
 function radio(name, value, checked, onpick, ...face) {
   return el('label', {}, el('input', { type: 'radio', name, value, checked, onchange: onpick }), ...face);
@@ -221,10 +226,16 @@ function enterShoot() {
   $('drape').className = 'drape'; $('trouble').hidden = true;
   for (const r of document.getElementsByName('layout')) r.checked = r.value === doc.layout;
   for (const r of document.getElementsByName('timer')) r.checked = +r.value === timer;
-  syncToggles(); syncShoot(); fitFinder(); startCamera();
+  // 고르기에 보이던 번호로 부르고, 번호가 없는 사진도 알아보게 견본을 함께 둔다
+  const s = shots.find(x => x.id === retake), no = picks.indexOf(retake) + 1, h = $('shoot').querySelector('h1');
+  $('shoot').classList.toggle('retaking', !!s); h.classList.toggle('sr', !s);
+  h.textContent = !s ? '촬영' : no ? `${no}번 사진 다시 찍기` : '이 사진 다시 찍기';
+  $('retake-pic').replaceChildren(...s ? [thumb(s)] : []);
+  $('shoot').querySelector('[data-back] span').textContent = s ? '취소' : '처음으로';
+  syncToggles(); syncShoot(); startCamera();
   findFaces().catch(() => {});   // 꾸미기에서 바로 쓸 수 있게 미리 받아 둔다
 }
-function leaveShoot() { stopBurst(); shutCamera(); retake = null; }
+function leaveShoot() { stopBurst(); shutCamera(); retake = null; $('retake-pic').replaceChildren(); }
 function shutCamera() {
   camTry++; clearInterval(clipTimer); clipTimer = 0;
   if (cam) { cam.onLost = null; closeCamera(cam); cam = null; }
@@ -303,11 +314,27 @@ let away = false;
 function fitFinder() {
   if (screen !== 'shoot') return;
   const box = $('finder-stage'), c = LAYOUTS[doc.layout].cuts[0], css = getComputedStyle(box), low = innerHeight <= 520;
-  const pad = wide.matches && !low ? 72 : low ? 16 : 24, edge = wide.matches && !low ? 48 : 12;
+  fitTaken(c, low);
+  const pad = wide.matches && !low ? burst ? 40 : 72 : low ? 16 : 24, edge = wide.matches && !low ? 48 : 12;
   const k = Math.min((box.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - pad) / c.w, (box.clientHeight - parseFloat(css.paddingTop) - edge) / c.h);
   const w = Math.max(80, Math.floor(c.w * k)), h = Math.max(80, Math.floor(c.h * k));
   $('finder').style.width = w + 'px'; $('finder').style.height = h + 'px';
   $('count').style.setProperty('--fx', $('finder').offsetLeft + 'px'); $('count').style.setProperty('--fy', $('finder').offsetTop + 'px');
+}
+// 찍은 사진을 첫 컷의 비율 그대로, 남는 자리에 가장 크게 들어가는 칸 수로 놓는다
+function fitTaken(c, low) {
+  $('shoot').style.setProperty('--cut', c.w / c.h);
+  if ($('burst').hidden) return;
+  const box = $('finder-stage'), list = $('taken'), gap = parseFloat(getComputedStyle(list).columnGap), W = list.clientWidth, high = id => $(id).offsetHeight;
+  let H;
+  if (!wide.matches) {   // 세로 화면은 카메라가 먼저다. 사진 줄에는 남는 높이를 주되 이만큼은 늘 지킨다
+    const all = box.clientHeight - parseFloat(getComputedStyle(box).paddingTop) - 12 + list.offsetHeight;
+    H = Math.max(burst ? 112 : 98, all - (box.clientWidth - 24) * c.h / c.w);
+  } else if (burst) H = box.clientHeight - high('now') - high('stop') - (low ? high('nth') + 54 : 74);
+  else H = $('burst').clientHeight - (low ? 0 : high('nth') + 10);
+  const fit = cols => { const rows = BURST / cols; return Math.floor(Math.min((W - gap * (cols - 1)) / cols, (H - gap * (rows - 1)) / rows * c.w / c.h)); };
+  const [a, b] = wide.matches && burst ? [2, 3] : [3, 6], cols = fit(b) > fit(a) ? b : a;
+  list.style.setProperty('--cols', Math.min(cols, quota())); list.style.setProperty('--cell', Math.max(24, fit(cols)) + 'px');
 }
 new ResizeObserver(fitFinder).observe($('finder-stage'));
 
@@ -319,16 +346,17 @@ function syncShoot() {
   const n = bursted().length, on = !!burst, pc = touch ? '' : ' 스페이스바를 누르면 바로 찍혀요.';
   const [label, note] = retake ? ['한 장 다시 찍기', '이 사진 한 장만 바꿔요.']
     : n >= BURST ? ['새로 6장 촬영', '전에 찍은 6장을 지우고 다시 찍어요.']
-    : n ? ['이어서 촬영', `${timer}초마다 남은 ${BURST - n}장을 이어 찍어요.${pc}`]
+    : n ? ['이어서 촬영', `${timer}초마다 남은 ${BURST - n}장을 이어 찍어요.`]
     : ['촬영 시작', `${timer}초마다 6장을 찍고 4장을 골라요.${pc}`];
   $('fire').querySelector('span').textContent = label; $('shoot-say').textContent = note;
-  $('shape-say').hidden = doc.layout !== 'feature'; $('shoot-panel').classList.toggle('has-shots', n > 0);
+  $('shape-say').hidden = doc.layout !== 'feature'; $('fill-say').hidden = !!retake || !shots.length || shots.length >= 4; $('shoot-panel').classList.toggle('has-shots', n > 0);
   $('to-pick').hidden = !shots.length || !!retake; $('to-pick').textContent = `고르러 가기 (${shots.length}장)`;
-  $('taken').replaceChildren(...Array.from({ length: quota() }, (_, i) => { const s = bursted()[i]; return el('li', {}, s ? thumb(s) : null); }));
+  $('taken').replaceChildren(...Array.from({ length: quota() }, (_, i) => { const s = bursted()[i]; return el('li', { className: i === n - 1 ? 'new' : i === n ? 'next' : '' }, s ? thumb(s) : null); }));
   $('burst').hidden = !(on || n > 0);
   $('nth').textContent = `${Math.min(n + snaps + 1, quota())} / ${quota()}`;
   $('now').classList.toggle('main', on);   // 세는 동안에는 바로 찍기가 주 단추가 된다
   $('fire').hidden = on; $('stop').hidden = !on;
+  fitFinder();
 }
 function thumb(s) { const i = el('img', { src: s.url, alt: '' }); if (s.mirror) i.style.transform = 'scaleX(-1)'; return i; }
 $('to-pick').onclick = async () => { await tail; if (screen === 'shoot') go('pick'); };   // 담는 중인 사진까지 데려간다
@@ -358,7 +386,7 @@ async function startBurst() {
   const run = burst = { now: false, zero: -Infinity };
   const from = $('finder').getBoundingClientRect();
   $('shoot').classList.add('shooting');
-  syncShoot(); fitFinder(); glide(from); $('now').focus({ preventScroll: true });
+  syncShoot(); glide(from); $('now').focus({ preventScroll: true });
   try {
     while (burst === run && (retake || bursted().length < BURST)) {
       if (!await countdown(run)) return;
@@ -453,12 +481,13 @@ async function expose(clip) {
 }
 function store({ blob, flip, frames }) {
   if (!retake) return addShot(blob, flip, frames).burst = true;
-  const s = shots.find(x => x.id === retake); dropShot(s);
-  Object.assign(s, { blob, url: URL.createObjectURL(blob), mirror: flip, clip: frames, canvas: null, faces: null, person: undefined, rev: (s.rev ?? 0) + 1 });
+  const s = shots.find(x => x.id === retake); dropUndo();
+  undo = { s, was: { blob: s.blob, url: s.url, mirror: s.mirror, clip: s.clip } };
+  swapPhoto(s, { blob, url: URL.createObjectURL(blob), mirror: flip, clip: frames });
 }
 function stopBurst() {
   burst = null; $('count').textContent = ''; $('shoot').classList.remove('lit', 'shooting');
-  syncShoot(); fitFinder();
+  syncShoot();
 }
 
 /* ---- 고르기 ---- */
@@ -467,11 +496,19 @@ function enterPick() {
     const b = el('button', { type: 'button', className: 'shot' }, thumb(s), el('b', { hidden: true }));
     b.onclick = () => choose(s);
     b.shot = s; b.no = i + 1;
-    return el('li', {}, b, el('button', { type: 'button', className: 'look', 'aria-label': `${i + 1}번째 사진 크게 보기`, onclick: () => lookAt(i) }, icon('look')), el('button', { type: 'button', className: 'tool', 'aria-label': `${i + 1}번째 사진 다시 찍기`, onclick() { sound.unlock(); go('shoot', { retake: s.id }); } }, icon('flip'), '다시 찍기'));
+    return el('li', {}, b, el('button', { type: 'button', className: 'tool', 'aria-label': `${i + 1}번째 사진 다시 찍기`, onclick() { sound.unlock(); go('shoot', { retake: s.id }); } }, icon('flip'), '다시 찍기'), el('button', { type: 'button', className: 'look', 'aria-label': `${i + 1}번째 사진 크게 보기`, onclick: () => lookAt(i) }, icon('look')));
   }));
   $('add-files').disabled = shots.length >= MAX_SHOTS;
+  $('undo-shot').hidden = !undo;
+  if (undo) $('undo-shot').setAttribute('aria-label', `이전 사진으로 되돌리기, ${shots.indexOf(undo.s) + 1}번째 사진`);
   syncPick();
 }
+$('undo-shot').onclick = () => {
+  const { s, was } = undo; undo = null;
+  URL.revokeObjectURL(s.url); swapPhoto(s, was); enterPick();
+  $('shots').querySelectorAll('.shot')[shots.indexOf(s)].focus({ preventScroll: true });
+  toast('이전 사진으로 되돌렸어요.');
+};
 function choose(s) {
   if (picks.includes(s.id)) picks = picks.filter(id => id !== s.id);
   else if (picks.length < 4) picks.push(s.id);
@@ -569,7 +606,7 @@ $('finish').onclick = async () => {
     if (gone()) return;
     // 잠그기 전에 시작된 일(스티커 받기, 늦은 얼굴 맞춤)이 꾸밈을 바꿨으면 사진과 어긋난다. 꾸미기에 남아 다시 만들게 한다
     if (!freshResult()) return toast('그사이 꾸민 내용이 바뀌었어요. 완성하기를 다시 눌러 주세요.');
-    fresh = true; go('result');
+    editor.learn(); fresh = true; go('result');
   } catch (e) {
     console.warn(e); if (!gone()) toast('사진을 만들지 못했어요. 다른 탭이나 앱을 닫고 다시 눌러 주세요.');
   } finally { if (job === making) lock(false); }
@@ -584,7 +621,7 @@ function enterResult() {
   peek();
   $('sheet').replaceChildren(...Array.from({ length: strip ? 2 : 1 }, () => el('img', { src: result.url, alt: '' })));   // 세로 네컷은 2x6인치 두 장
   $('share').hidden = !canShareFile(result.file);
-  $('save-note').textContent = saveHelp(result.file);
+  $('save-note').replaceChildren(saveHelp(result.file), ...touch ? [] : [el('span', { id: 'print-say' }, `인쇄는 4x6인치 사진 종이에 맞춰요. ${strip ? '세로 네컷은 두 장이 나란히 나와요.' : '종이 한 장에 한 장이 나와요.'}`)]);
   $('photo').parentElement.parentElement.classList.toggle('drop', fresh);
   if (fresh) sound.bells();
   fresh = false;

@@ -107,7 +107,7 @@ canvas, img { display: block; }
 
 /* 고르는 단추: 고른 것은 바늘땀으로 둘러 준다 */
 .seg { display: flex; align-items: center; gap: 4px; }
-.seg legend, .group > h2 { font: 800 14px/1.3 var(--body); }
+.seg legend, .group h2 { font: 800 14px/1.3 var(--body); }
 .seg label { isolation: isolate; }
 .seg label, .opt { position: relative; display: grid; place-items: center; min-width: 44px; min-height: 44px; border-radius: 10px; cursor: pointer; }
 /* 선택과 초점은 글자 뒤에 깐 라디오가 스스로 그린다. :has를 모르는 Firefox 115에서도 보인다 */
@@ -136,8 +136,8 @@ canvas, img { display: block; }
 .drape.gone { display: none; }
 .wait { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: max-content; max-width: 88%; padding: 10px 18px; background: var(--snow); color: var(--ink); border-radius: 12px; font-size: 16px; font-weight: 800; text-align: center; }
 /* 얼굴을 가리지 않게 폰은 화면 위 빈 벽에, PC는 화면 왼쪽 위 모서리의 솔잎 조각에 둔다 */
-.count { position: absolute; left: 0; right: 0; top: 0; text-align: center; font: 400 104px/112px var(--puff); font-variant-numeric: tabular-nums; pointer-events: none; }
-.shooting .stage { padding-top: 112px; }
+.count { position: absolute; left: 0; right: 0; top: var(--t); text-align: center; font: 400 104px/112px var(--puff); font-variant-numeric: tabular-nums; pointer-events: none; }
+.shooting .stage { padding-top: calc(112px + var(--t)); }
 .flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
 .flash.on { animation: flash .32s ease-out; }
 @keyframes flash { 0% { opacity: .95 } to { opacity: 0 } }
@@ -145,6 +145,12 @@ canvas, img { display: block; }
 .trouble h2 { font: 800 20px/1.3 var(--body); }
 .trouble p { font-weight: 400; white-space: pre-line; }
 .trouble .btn { flex: 1; }
+/* 다시 찍기: 어느 사진인지 위에 크게. 쓰지 않는 모양 고르기는 감춘다 */
+.retaking h1 { font-size: 22px; white-space: nowrap; }
+.retake-pic { flex: none; width: 48px; height: 36px; margin-right: 6px; border-radius: 6px; overflow: hidden; }
+.retake-pic:empty, .retaking #shoot-layout { display: none; }
+.retake-pic img { width: 100%; height: 100%; object-fit: cover; }
+@media (min-width: 600px) and (min-height: 521px) { .retaking h1 { font-size: 28px; } .retake-pic { width: 60px; height: 45px; margin: 0 8px; } }
 .shoot-panel { display: flex; flex-direction: column; gap: 10px; }
 .opts { display: grid; gap: 6px; }
 .shoot .opts legend { float: none; margin-bottom: 2px; }
@@ -171,25 +177,28 @@ canvas, img { display: block; }
 .poses img { width: 100%; height: auto; margin-bottom: 6px; border-radius: 10px; background: var(--frost); }
 .burst { display: flex; align-items: center; gap: 10px; }
 .burst strong { flex: none; font: 400 28px/1 var(--puff); font-variant-numeric: tabular-nums; }
-.taken { flex: 1; min-width: 0; height: 56px; display: flex; gap: 4px; }
-.taken li { flex: 0 1 76px; min-width: 0; border-radius: 6px; background: var(--deep); overflow: hidden; }
-.taken img { width: 100%; height: 100%; object-fit: cover; }
+/* 칸 수와 폭은 app.js의 fitTaken이 자리에 맞춰 정하고, 비율은 고른 모양의 첫 컷을 따른다 */
+.taken { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(var(--cols, 6), var(--cell, 48px)); gap: 6px; align-content: start; }
+.taken li { position: relative; aspect-ratio: var(--cut, 1.37); border-radius: 8px; background: var(--deep); overflow: hidden; }
+.taken img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.shooting .new { outline: 3px solid var(--brass); }
+.shooting .next { box-shadow: inset 0 0 0 2px rgb(191 217 218 / .55); }
 .shoot-actions { display: flex; gap: 8px; margin-top: auto; }
 .shoot-actions > * { flex: 1; min-width: 0; min-height: 56px; padding-inline: 8px; white-space: nowrap; }
 .shoot-actions .btn.main:not(:disabled) { background: var(--cran); color: var(--snow); }
 .shoot-actions .btn.main:hover:not(:disabled) { background: #B51D37; }
 .shoot-panel .note { text-align: center; }
+#fill-say { display: inline-block; }
 .shoot.lit { background: #fff; color: var(--ink); }
 .shoot.lit .btn { background: var(--deep); color: var(--snow); }
 /* 세는 중에는 조작판을 걷고, 그 안의 사진 줄과 단추만 카메라 아래에 놓는다. 단추를 옮기지 않아 초점이 끊기지 않는다 */
-.shooting { --side: max(16px, 50vw - 364px); --now: min(168px, 100vw - 206px); column-gap: 12px;
-  grid-template: 'bar bar bar' auto 'stage stage stage' minmax(0, 1fr) 'taken taken taken' auto 'nth now stop' auto / minmax(max-content, 1fr) var(--now) minmax(max-content, 1fr); }
+.shooting { --side: max(16px, 50vw - 364px); --now: min(168px, 100vw - 216px); column-gap: 12px;
+  grid-template: 'stage stage stage' minmax(0, 1fr) 'taken taken taken' auto 'nth now stop' auto / minmax(max-content, 1fr) var(--now) minmax(max-content, 1fr); }
 .shooting .shoot-panel, .shooting .burst, .shooting .shoot-actions { display: contents; color: inherit; }
 .shooting .opts, .shooting .shoot-tools, .shooting .shoot-panel > .poses, .shooting .shoot-panel .note { display: none; }
-.shooting .bar { grid-area: bar; visibility: hidden; }
+.shooting .bar { display: none; }
 .shooting .stage { grid-area: stage; }
-.shooting .taken { grid-area: taken; justify-content: center; gap: 6px; height: 64px; margin: 10px 16px 12px; }
-.shooting .taken li { flex-basis: 84px; }
+.shooting .taken { grid-area: taken; justify-content: center; contain: inline-size; margin: 10px 16px 12px; }
 .shooting #nth, .shooting #now, .shooting #stop { align-self: center; margin-bottom: calc(16px + var(--b)); }
 .shooting #nth { grid-area: nth; margin-left: calc(var(--side) + var(--l)); }
 .shooting #now { grid-area: now; font-size: 18px; }
@@ -198,6 +207,8 @@ canvas, img { display: block; }
 .shooting :focus-visible { outline-color: var(--brass); }
 @media (max-width: 899px) and (min-height: 521px) and (max-height: 700px), (max-width: 899px) and (max-height: 520px) and (orientation: portrait) {
   .shoot-panel { gap: 6px; padding-top: 8px; }
+  .has-shots #shoot-timer legend { float: left; margin: 0 8px 0 0; }   /* 찍은 사진에 자리를 내준다 */
+  .has-shots #shoot-layout legend { display: none; }
   #shoot-say { display: none; }
   .bar { min-height: 48px; padding-block: 2px; }
 }
@@ -210,16 +221,9 @@ canvas, img { display: block; }
   .count { left: var(--fx, 0); right: auto; top: var(--fy, 0); width: 104px; font-size: 76px; line-height: 96px; background: var(--deep); color: var(--snow); border-radius: 14px 0 28px; }
   .count:empty { display: none; }
   .shooting .stage { padding-top: 0; }
-  .taken { height: 72px; } .taken li { flex-basis: 100px; }
-  .shooting { --now: 260px; }
-  .shooting .taken { height: 84px; } .shooting .taken li { flex-basis: 112px; }
+  .has-shots .burst { flex: 1 1 0; min-height: 0; align-items: start; }
 }
 @media (min-width: 900px) and (max-height: 860px) { .poses ul { gap: 8px; } .poses img { width: auto; height: 74px; margin: 0 auto 4px; } }
-/* 낮은 화면에 사진 줄까지 있으면 포즈를 한 줄로 */
-@media (orientation: landscape) and (min-width: 900px) and (min-height: 521px) and (max-height: 860px) {
-  .has-shots > .poses ul { grid-template-columns: repeat(6, 1fr); gap: 6px; }
-  .has-shots > .poses img { width: 100%; height: auto; }
-}
 /* 넓은 화면의 빈 오른쪽 칸: 모양을 크게, 포즈를 늘 펼쳐 둔다. 자리가 모자라면 포즈만 줄고 단추는 남는다 */
 @media (orientation: landscape) and (min-width: 900px) and (min-height: 521px) {
   .pose-btn { display: none; }
@@ -227,32 +231,65 @@ canvas, img { display: block; }
   .shoot .opts .shapes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .shoot .opts .shapes legend { grid-column: 1 / 4; margin: 0; }
   .shoot .opts .shapes .shape { height: 72px; }
+  /* 찍다가 멈추면 포즈를 창으로 접고 그 자리에 찍은 사진을 크게 */
+  .has-shots > .poses { display: none; }
+  .has-shots .pose-btn { display: block; }
+  .has-shots .cam-pick > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .has-shots .burst { flex-direction: column; align-items: stretch; }
+  .has-shots #nth { order: -1; }
+  .has-shots .taken { flex: none; gap: 8px; }
+  /* 세는 중: 왼쪽에 카메라, 오른쪽 벽에 찍은 사진과 단추 */
+  .shooting { column-gap: 0; grid-template: 'stage . .' minmax(0, 1fr) 'stage taken taken' auto 'stage nth now' auto 'stage stop stop' auto 'stage . .' minmax(0, 1fr) / minmax(0, 1fr) 84px calc(29vw - 84px); }
+  .shooting .taken { gap: 10px; margin: 0 calc(20px + var(--r)) 16px 0; }
+  .shooting #nth { margin: 0; }
+  .shooting #now { min-height: 60px; margin: 0 calc(20px + var(--r)) 10px 0; }
+  .shooting #stop { justify-self: stretch; margin: 0 calc(20px + var(--r)) 0 0; }
 }
 
 /* ---- 고르기 ---- */
 .pick { grid-template-rows: auto minmax(0, 34dvh) minmax(0, 1fr); }
 .pick .stage { padding: 0 20px 14px; }
 .pick .panel { display: flex; flex-direction: column; min-height: 0; gap: 12px; }
+.panel-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; }
+.panel-head h1, .panel-head p { grid-column: 1; }
+#undo-shot { grid-area: 1 / 2 / 3 / 3; align-self: center; white-space: nowrap; }
 .panel-head p { font-size: 14px; font-weight: 400; min-height: 21px; }
 .shots { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 12px 10px; align-content: start; padding: 4px; }
-.shot { position: relative; display: block; width: 100%; aspect-ratio: 4 / 3; border-radius: 8px; overflow: hidden; background: var(--frost); }
-.shot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.shot { position: relative; display: block; width: 100%; aspect-ratio: 4 / 3; border-radius: 8px; background: var(--frost); }
+.shot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 8px; }
 .shot[aria-pressed=true] { outline: 4px solid var(--cran); }
 .shot:focus-visible { outline: 4px solid var(--pine); outline-offset: 3px; }
-.shot b { position: absolute; left: 8px; top: 8px; width: 36px; height: 36px; border-radius: 50%; background: var(--cran); color: var(--snow); font: 400 20px/36px var(--puff); text-align: center; }
-.shots li { position: relative; }
-/* 크게 보기: 누르는 자리는 44px, 보이는 동그라미는 30px. 사진 높이는 폭의 3/4이다 */
-.look { position: absolute; right: 0; top: 0; width: 44px; height: 44px; display: grid; place-items: center; color: var(--snow); }
-.look::before { content: ''; position: absolute; inset: 5px 5px 9px 9px; border-radius: 50%; background: rgb(20 52 41 / .86); }
-.look .ico { position: relative; width: 18px; height: 18px; translate: 2px -2px; }
-.shots .tool { font-size: 14px; width: 100%; }
+/* 얼굴을 가리지 않게 번호와 단추는 사진 아래 한 줄에. 번호는 고른 테두리에 매달린 꼬리표다 */
+.shot b { position: absolute; left: -4px; top: 100%; width: 32px; height: 38px; border-radius: 0 0 8px 8px; background: var(--cran); color: var(--snow); font: 400 22px/38px var(--puff); text-align: center; }
+.shots li { display: grid; grid-template-columns: minmax(0, 1fr) auto 44px; }
+.shot { grid-column: 1 / 4; }
+.shots .tool { grid-column: 2; font-size: 14px; padding: 0 6px; }
+.shots .tool .ico { display: none; }
+.look { height: 44px; display: grid; place-items: center; border-radius: 12px; }
+.look:hover { background: #DCE8E6; }
 .panel-foot { display: flex; gap: 10px; }
 .panel-foot .main { flex: 1; min-height: 56px; }
 /* 폰: 찍은 여섯 장을 한눈에 견준다 */
 @media (max-width: 599px) and (orientation: portrait) {
   .shots { grid-template-columns: repeat(3, 1fr); gap: 6px 8px; }
-  .shot b { left: 5px; top: 5px; width: 30px; height: 30px; font-size: 17px; line-height: 30px; }
-  .shots .tool { gap: 4px; padding: 0; }
+  .panel-head h1 { font-size: 24px; }
+  #undo-shot { padding: 8px; font-size: 14px; }
+}
+/* 세로 태블릿: 세 장씩 크게 */
+@media (min-width: 600px) and (min-height: 521px) and (orientation: portrait) {
+  .shots { grid-template-columns: repeat(3, 1fr); }
+  .shots .tool .ico { display: block; }
+}
+@media (min-width: 600px) and (min-height: 521px) and (max-height: 1100px) and (orientation: portrait) { .pick { grid-template-rows: auto minmax(0, 30dvh) minmax(0, 1fr); } }
+/* 폰은 칸이 좁아 두 단추를 칸 사이 틈까지 4px 민다. 390보다 좁으면 "다시 찍기"를 두 줄로 쓴다 */
+@media (max-width: 599px) and (orientation: portrait), (orientation: landscape) and (max-height: 520px) {
+  .shot b { width: clamp(20px, 100% - 91px, 32px); height: 34px; font-size: 19px; line-height: 34px; }
+  .shots .tool, .look { position: relative; left: 4px; }
+  .shots .tool { padding: 0 0 0 4px; letter-spacing: -.6px; }   /* 번호와 붙어 보이지 않게 */
+}
+@media (max-width: 389px) and (orientation: portrait) {
+  .shot b { width: clamp(20px, 100% - 81px, 32px); }
+  .shots .tool { width: 44px; padding: 0 7px; letter-spacing: 0; line-height: 1.2; white-space: normal; }
 }
 @media (max-width: 599px) and (max-height: 700px) and (orientation: portrait) { .pick { grid-template-rows: auto minmax(0, 24dvh) minmax(0, 1fr); } .pick .panel { gap: 8px; } }
 @media (orientation: landscape) and (min-width: 900px), (orientation: landscape) and (max-height: 520px) {
@@ -260,6 +297,7 @@ canvas, img { display: block; }
   .pick .panel { overflow: hidden; }
   .pick .stage { padding-bottom: 36px; }
   .shots { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 18px 16px; }
+  .shots .tool .ico { display: block; }
 }
 
 /* ---- 꾸미기 ---- */
@@ -273,12 +311,22 @@ canvas, img { display: block; }
 .zoom #zoom-fit { width: 46px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .zoom button:disabled { opacity: .4; cursor: default; }
 .busy .zoom { opacity: 0; pointer-events: none; }   /* 끄는 동안에는 사진을 가리지 않는다 */
-@media (max-width: 899px) and (orientation: portrait) {   /* 폰에서 네컷 전체를 볼 때는 옆 빈 벽에 세운다 */
+@media (max-width: 899px) and (orientation: portrait), (orientation: landscape) and (min-width: 900px) and (min-height: 521px) and (max-height: 760px) {   /* 폰과 낮은 화면에서 네컷 전체를 볼 때는 옆 빈 벽에 세운다 */
   .whole .zoom { flex-direction: column-reverse; right: 6px; bottom: 6px; }
   .whole .zoom::before { inset: 0 2px; }
   .whole .zoom button, .whole .zoom #zoom-fit { width: 44px; }
 }
 .paper.enter canvas { cursor: pointer; }
+/* 사진을 눌러 한 장씩 꾸밀 수 있다는 표시. 화면에만 있고 누름은 그대로 사진과 무대로 간다 */
+.tip { position: absolute; padding-right: calc(var(--thread) + 6px); color: var(--snow); font-size: 16px; font-weight: 700; line-height: 1.4; text-align: right; white-space: nowrap; pointer-events: none; }
+.tip::after { content: ''; position: absolute; right: 0; top: calc(50% - 1px); width: var(--thread); border-top: 2px dashed; }
+.tip span { display: block; }
+.tip.thin { font-size: 14px; }
+.tip.thin b { display: block; }
+.tip.thin br { display: none; }
+.ring { display: none; position: absolute; border: 4px solid rgb(16 38 31 / .6); pointer-events: none; }
+.ring::after { content: ''; position: absolute; inset: -3px; border: 2px dashed var(--snow); }
+@media (hover: hover) { .ring:not([hidden]) { display: block; } }
 /* 프레임 바로 아래에서 글자 장식의 언어를 넘긴다 */
 .letters { justify-self: center; display: flex; align-items: center; margin-bottom: 6px; border-radius: 22px; background: var(--deep); }
 .letters.off { visibility: hidden; }
@@ -317,6 +365,12 @@ canvas, img { display: block; }
 .line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .line.between { justify-content: space-between; }
 .hint { font-size: 14px; font-weight: 400; }
+.head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 10px; }
+.left { margin-left: auto; font-size: 14px; font-weight: 400; line-height: 1.3; }
+.left span { color: var(--cran); }
+.left b { font-weight: 800; font-variant-numeric: tabular-nums; }
+#forward .ico { transform: scaleX(-1); }
+@media (max-width: 599px) { #forward { padding: 0; } #forward span { display: none; } }   /* 폰은 위 줄이 좁아 화살표만 */
 .frames { display: grid; grid-auto-flow: column; grid-auto-columns: 84px; gap: 10px; overflow-x: auto; margin: 0 -16px; padding: 3px 16px 6px; scrollbar-width: thin; }
 .frames .opt { align-content: start; gap: 6px; padding: 7px 7px 6px; font-size: 14px; line-height: 1.2; }
 .frames canvas { width: 100%; height: auto; max-height: 138px; object-fit: cover; object-position: 50% 100%; }
@@ -361,6 +415,17 @@ input[type=text] { min-height: 48px; width: 100%; border: 2px solid #6F857E; bor
   .cuts .seg { gap: 10px; }
   .cuts label > .mini { width: 72px; height: 54px; }
 }
+/* 낮은 가로 화면: 컷 고르기를 네컷 옆에 세워 그 높이만큼 네컷을 키운다 */
+@media (orientation: landscape) and (min-width: 900px) and (min-height: 521px) and (max-height: 760px) {
+  .work.deco { grid-template: auto minmax(0, 1fr) auto / auto minmax(0, 1fr) 420px; }
+  .work.deco .bar { grid-column: 1 / 3; }
+  .work.deco .stage { grid-area: 2 / 2; }
+  .work.deco .panel { grid-area: 1 / 3 / 4 / 4; }
+  .letters { grid-area: 3 / 2; margin-bottom: 14px; }
+  .cuts { grid-area: 2 / 1 / 4 / 2; align-self: center; padding: 0 0 0 20px; }
+  .cuts .seg { flex-direction: column; gap: 6px; }
+}
+@media (min-width: 600px) and (min-height: 521px) { .deco .hint, .deco .slider, .deco .group h2, .deco .left { font-size: 16px; } }   /* PC와 태블릿은 떨어져서 본다 */
 
 /* ---- 결과 ---- */
 .result { display: grid; justify-items: center; align-content: start; gap: 16px; overflow-x: hidden; }
@@ -376,6 +441,7 @@ input[type=text] { min-height: 48px; width: 100%; border: 2px solid #6F857E; bor
 .acts .btn { flex: 1 1 calc(50% - 5px); }   /* 단추 수가 홀수면 마지막 것이 한 줄을 채운다 */
 .result.touch .acts .btn { flex-basis: 30%; padding-inline: 6px; }   /* 손으로 쓰는 기기는 단추가 셋뿐이라 한 줄에 */
 @media (max-width: 599px) and (orientation: portrait) { .result:not(.tall) .outlet { --h: 54dvh; } }
+#print-say { display: block; }
 #gif { display: flex; align-items: center; gap: 14px; padding: 8px; text-align: left; }
 #gif canvas { height: 64px; width: auto; max-width: 200px; flex: none; border-radius: 6px; }
 .result.touch .pc { display: none; }
@@ -436,11 +502,18 @@ body:has(#burst:not([hidden])) #toast { top: auto; bottom: calc(116px + env(safe
   .booth { height: 82dvh; }
   .work .shoot-panel { gap: 10px; padding-block: 16px; }
   .shoot-panel .opts { gap: 8px; }
+  .work .has-shots { gap: 7px; }
   .shoot #shoot-timer legend { float: left; width: auto; margin: 0 10px 0 0; }
   .shoot .opts .shapes .shape { height: 40px; }
   .shoot-panel .toggles .tool { min-height: 44px; }
 }
 @media (min-width: 900px) and (max-height: 699px) { .start-qr { display: none; } }
+
+/* PC와 태블릿은 떨어져서 보니 안내 글씨를 키운다 */
+@media (min-width: 600px) and (min-height: 521px) {
+  .shoot .note, .panel-head p, .shots .tool, .result > .note { font-size: 16px; }
+  .panel-head p { min-height: 24px; }
+}
 
 /* 폰: 포즈 보기, 카메라, 소리가 한 줄에 들어가게 */
 @media (max-width: 479px) { #swap-cam span span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
@@ -470,19 +543,22 @@ body:has(#burst:not([hidden])) #toast { top: auto; bottom: calc(116px + env(safe
   .work .panel { grid-area: 2 / 2; padding: 6px calc(16px + var(--r)) calc(10px + var(--b)) 16px; }
   .shoot-panel { gap: 8px; }
   .shoot-panel .opts { gap: 6px; }
+  /* 네 칸 안내가 늘어도 찍은 사진이 작아지지 않게 틈을 줄인다 */
+  .has-shots, .has-shots .opts { gap: 5px; }
+  .has-shots .note { line-height: 1.3; }
   .shoot #shoot-timer legend { float: left; width: auto; margin: 0 8px 0 0; }   /* 띄워야 단추와 한 줄에 선다 */
   .shoot #shoot-layout legend, #shoot-say { display: none; }
-  .taken { height: 48px; }
+  .has-shots .shapes .nm { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }   /* 찍은 사진에 자리를 내준다 */
   .shoot .opts .seg { flex-wrap: nowrap; gap: 0; }
   #dlg:has(.poses) { width: min(620px, 100vw - 32px); }
   #dlg .poses ul { grid-template-columns: repeat(6, 1fr); }   /* 창의 높이가 낮아 포즈를 한 줄로 */
   .shoot-panel .toggles .tool { min-height: 44px; }
   .shoot-panel .main, .shoot-actions > * { min-height: 52px; }
+  .has-shots .shoot-actions > * { min-height: 48px; }
 
-  .shooting { column-gap: 0; grid-template: 'stage taken' minmax(0, 1fr) 'stage nth' auto 'stage now' auto 'stage stop' auto / minmax(0, 1fr) calc(172px + var(--r)); }
-  .shooting .bar { display: none; }
+  .shooting { column-gap: 0; grid-template: 'stage taken' minmax(0, 1fr) 'stage nth' auto 'stage now' auto 'stage stop' auto / minmax(0, 1fr) calc(clamp(172px, 100vw - 120px - (100dvh - 12px) * var(--cut), 240px) + var(--r)); }
   .shooting .stage { grid-area: stage; padding: 0 0 0 104px; }
-  .shooting .taken { height: auto; min-height: 0; margin: 12px calc(12px + var(--r)) 10px 4px; display: grid; grid-template: repeat(3, minmax(0, 1fr)) / 1fr 1fr; }
+  .shooting .taken { min-height: 0; margin: 12px calc(12px + var(--r)) 10px 4px; }
   .shooting #nth, .shooting #now, .shooting #stop { margin: 0 calc(12px + var(--r)) 10px 4px; }
   .shooting #nth { text-align: center; }
   .shooting #stop { justify-self: stretch; margin-bottom: calc(12px + var(--b)); }
@@ -493,6 +569,8 @@ body:has(#burst:not([hidden])) #toast { top: auto; bottom: calc(116px + env(safe
   .pick .panel { gap: 6px; }
   .panel-head { display: flex; align-items: baseline; gap: 12px; }
   .panel-head h1 { font-size: 24px; white-space: nowrap; }
+  #undo-shot { margin-left: auto; min-height: 44px; }
+  .shots .tool .ico { display: none; }
   .shots { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px 12px; }
   .panel-foot .main, .panel-foot .btn { min-height: 48px; }
 
@@ -503,7 +581,7 @@ body:has(#burst:not([hidden])) #toast { top: auto; bottom: calc(116px + env(safe
   .cuts .seg { gap: 6px; }
   .cuts label { padding: 4px; }
   .cuts label > .mini { width: 52px; height: 36px; }
-  #swap-cam > span, #undo span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #swap-cam > span, #undo span, #forward span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .tabs { padding: 0 4px; margin-right: var(--r); }
   .tabs button { min-height: 44px; font-size: 14px; }
   .tabbody { padding: 10px calc(14px + var(--r)) calc(14px + var(--b)) 14px; gap: 12px; }
