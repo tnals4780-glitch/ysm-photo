@@ -1,10 +1,10 @@
 // 꾸미기 편집기. doc(꾸민 내용)만 바꾸고, 그림은 그때그때 doc에서 다시 만든다. 되돌리기는 doc의 JSON을 쌓아 둔다.
-import { LAYOUTS, FRAMES, STICKERS, STICKER_NAMES } from './frames.js';
+import { LAYOUTS, FRAMES, letterOf, STICKERS, STICKER_NAMES } from './frames.js';
 import { BEAUTY, FILTERS, COLOR, defaultBeauty } from './beauty.js';
 import { PROPS } from './props.js';
 import { blobToCanvas } from './camera.js';
 import { SCENES, loadCutter } from './cutout.js';
-import { wide, el, icon, pic, canvasOf, reuse, prepare, loadImage, ready, sceneSrc, renderCut, aimCuts, findFaces, beautyEngine, drawPhoto, drawPaper, slack, strokeLayer, drawStroke, drawStickers, stickerSize, dateText, FONTS } from './compose.js';
+import { wide, frameOf, el, icon, pic, canvasOf, reuse, prepare, loadImage, ready, sceneSrc, renderCut, aimCuts, findFaces, beautyEngine, drawPhoto, drawPaper, slack, strokeLayer, drawStroke, drawStickers, stickerSize, dateText, FONTS } from './compose.js';
 
 const TABS = [['frame', '프레임'], ['bg', '배경'], ['beauty', '보정'], ['color', '색감'], ['props', '소품'], ['stickers', '스티커'], ['text', '글씨'], ['draw', '그리기']];
 const PER_CUT = { bg: ['bg'], beauty: ['level', 'beauty'], color: ['color'], props: ['props', 'mix'] };   // 컷마다 다르게 꾸미는 탭과 그 값
@@ -75,6 +75,9 @@ export function createEditor({ $, toast, shapeOf }) {
     if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
     paper.classList.toggle('touch', moving() || zoom > 1); paper.classList.toggle('pen', tab === 'draw'); paper.classList.toggle('edit', onStickers()); paper.classList.toggle('enter', cut == null && !placing());
     $('cuts').querySelectorAll('input').forEach((r, i) => { r.checked = i === (cut == null ? 0 : cut + 1); });
+    const { text, lang } = letterOf(frameOf(doc), doc.lang), name = $('letter-name');
+    if (name.textContent !== text) { name.textContent = text; name.lang = lang; }
+    $('letters').classList.toggle('off', cut != null); stage.classList.toggle('whole', cut == null);
     $('zoom-fit').textContent = Math.round(zoom * 100) + '%'; $('zoom-out').disabled = zoom <= 1; $('zoom-in').disabled = zoom >= 4;
     marks(); inkStale = true; redraw();
   }
@@ -89,6 +92,11 @@ export function createEditor({ $, toast, shapeOf }) {
   $('zoom-in').onclick = () => step(ZOOMS.find(z => z > zoom + .01) ?? 4);
   $('zoom-out').onclick = () => step(ZOOMS.findLast(z => z < zoom - .01) ?? 1);
   $('zoom-fit').onclick = () => step(1);
+  // 두 언어뿐이라 어느 쪽으로 넘겨도 짝으로 간다
+  $('letter-prev').onclick = $('letter-next').onclick = () => {
+    change(() => { doc.lang = letterOf(frameOf(doc), doc.lang).lang === 'ko' ? 'en' : 'ko'; });
+    layout(); prepare(doc).then(redraw); body.querySelector('.frames')?.refresh();
+  };
   // 네컷 한 장이 캔버스에서 차지하는 자리
   const spot = () => { const k = canvas.width / full.w / view.w; return { x: full.x * k, y: full.y * k, w: full.w * k, h: full.h * k }; };
   function cutRow() {
@@ -219,11 +227,11 @@ export function createEditor({ $, toast, shapeOf }) {
   const PANELS = {
     frame() {
       const box = el('div', { className: 'frames' }, ...FRAMES.map(f => {
-        const c = canvasOf(150, 150 * L().h / L().w), b = opt([c, el('span', {}, f.name)], doc.frame === f.id, () => { press(box, b); change(() => { doc.frame = f.id; }); prepare(doc).then(redraw); });
-        const mini = { ...doc, frame: f.id, stickers: [], text: '' };
-        prepare(mini, true).then(() => drawPaper(c.getContext('2d'), c.width, mini, i => shots[i]?.canvas && { ...doc.cuts[i], img: shots[i].canvas }, true));
-        return b;
+        const c = canvasOf(150, 150 * L().h / L().w), b = opt([c, el('span', {}, f.name)], doc.frame === f.id, () => { press(box, b); change(() => { doc.frame = f.id; }); layout(); prepare(doc).then(redraw); });
+        b.refresh = () => { const mini = { ...doc, frame: f.id, stickers: [], text: '' }; prepare(mini, true).then(() => open && drawPaper(c.getContext('2d'), c.width, { ...mini, lang: doc.lang }, i => shots[i]?.canvas && { ...doc.cuts[i], img: shots[i].canvas }, true)); };
+        b.refresh(); return b;
       }));
+      box.refresh = () => { for (const b of box.children) b.refresh(); };
       return [seg('모양', Object.entries(LAYOUTS).map(([id, l]) => [id, shapeOf(l), l.name]), doc.layout, id => { change(() => { doc.layout = id; aimCuts(doc, shots); }); zoom = 1; cutRow(); layout(); panel(); }, 'shapes'), box];
     },
     bg() {
@@ -321,12 +329,16 @@ export function createEditor({ $, toast, shapeOf }) {
         stick({ text, font: words.font, color: words.color, size: .09 }); words.text = '';
       };
       free.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && !mine()) add.click(); };
-      const fonts = el('div', { className: 'line' }, ...FONTS.map(f => {
-        const b = opt(el('span', {}, f.name), cur.font === f.id, () => { press(fonts, b); edit('font', f.id, true); }); b.style.cssText = `font-family:"${f.id}";font-weight:${f.weight};padding:0 12px;font-size:16px`; return b;
-      }));
+      const fonts = (value, onpick) => {
+        const box = el('div', { className: 'line' }, ...FONTS.map(f => {
+          const b = opt(el('span', {}, f.name), value === f.id, () => { press(box, b); onpick(f.id); }); b.style.cssText = `font-family:"${f.id}";font-weight:${f.weight};padding:0 12px;font-size:16px`; return b;
+        }));
+        return box;
+      };
+      const setLine = id => { change(() => { doc.font = id; }); prepare(doc).then(redraw); };
       return [
-        ...(cut == null ? [group('아래에 넣을 한 줄', line), toggle(`날짜 넣기 (${dateText()})`, doc.date, v => { doc.date = v; })] : []),
-        group('사진 위에 붙일 글씨', el('div', { className: 'row' }, free, add), fonts, inks(cur.color, c => edit('color', c, true))), tools(''),
+        ...(cut == null ? [group('아래에 넣을 한 줄', line, fonts(doc.font ?? frameOf(doc).font, setLine)), toggle(`날짜 넣기 (${dateText()})`, doc.date, v => { doc.date = v; })] : []),
+        group('사진 위에 붙일 글씨', el('div', { className: 'row' }, free, add), fonts(cur.font, id => edit('font', id, true)), inks(cur.color, c => edit('color', c, true))), tools(''),
       ];
     },
     draw() {
@@ -494,7 +506,7 @@ export function createEditor({ $, toast, shapeOf }) {
     if (onStickers()) return select(null);
     if (cut != null || tab === 'draw' || !paper.contains(document.elementFromPoint(e.clientX, e.clientY))) return;
     const p = at(e), x = p.x / full.w * L().w, y = p.y / full.h * L().h, i = L().cuts.findIndex(c => x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h);
-    if (i >= 0) enter(i);
+    if (i >= 0) enter(i); else if (y >= L().foot.y) choose('text');   // 글자가 있는 아래 띠
   }
   // 누른 상자가 아니라 고른 스티커에 초점을 주어 화살표가 그것을 옮기게 한다
   paper.onmousedown = e => { if (grab?.item) { e.preventDefault(); boxes.get(sel).focus({ preventScroll: true }); } };

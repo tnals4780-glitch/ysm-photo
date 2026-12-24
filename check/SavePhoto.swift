@@ -24,6 +24,13 @@ final class SavePhoto: XCTestCase {
             return XCTFail("Save Image not found")
         }
         sleep(3)
+        // 아이폰은 공유 창이 반만 올라와 단추가 화면 아래에 있을 수 있다. 창을 끌어 올린다.
+        let screen = safari.windows.firstMatch.frame
+        for _ in 0..<3 where image.frame.midY > screen.maxY - 40 {
+            safari.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).press(forDuration: 0.1, thenDragTo: safari.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)))
+            sleep(2)
+        }
+        print("Save Image frame \(image.frame) screen \(screen)")
         image.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         sleep(4)
         for app in [spring, safari] {

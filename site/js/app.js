@@ -4,7 +4,7 @@ import { openCamera, closeCamera, listCameras, grabFrame, canvasToBlob, blobToCa
 import * as sound from './sound.js';
 import { env, touch, openExternal } from './inapp.js';
 import { canShareFile, shareFile, download, copyText, qrCanvas } from './save.js';
-import { wide, el, icon, pad, dateText, newDoc, prepare, drawPaper, findFaces, composeFinal, movingPaper } from './compose.js';
+import { wide, el, icon, pad, dateText, newDoc, prepare, drawPaper, findFaces, composeFinal, movingPaper, movingCut } from './compose.js';
 import { createEditor } from './decorate.js';
 
 const $ = id => document.getElementById(id);
@@ -23,7 +23,7 @@ const can = {
   pick: () => shots.length > 0, decorate: () => pickedEnough(), result: () => freshResult(),
 };
 const enter = { start: enterStart, shoot: enterShoot, pick: enterPick, decorate: enterDecorate, result: enterResult };
-const leave = { shoot: leaveShoot, decorate: () => editor.close(), result: dropGif };
+const leave = { shoot: leaveShoot, decorate: () => editor.close(), result: () => { dropGif(); stopPeek(); } };
 
 // 결과는 그때의 사진과 꾸민 내용으로만 유효하다. 하나라도 바뀌면 버린다.
 const recipe = () => JSON.stringify([picks.map(id => [id, shots.find(s => s.id === id)?.rev]), doc]);
@@ -65,8 +65,8 @@ function toast(text) {
   clearTimeout(toastTimer); ($('dlg').open ? $('dlg') : document.body).append($('toast')); $('toast').textContent = text; $('toast').classList.add('on');
   toastTimer = setTimeout(() => $('toast').classList.remove('on'), Math.max(3200, text.length * 110));
 }
-function dialog(title, body, buttons, onClose) {
-  const d = $('dlg');
+function dialog(title, body, buttons, onClose, look = '') {
+  const d = $('dlg'); d.className = look;
   $('dlg-title').textContent = title; $('dlg-body').replaceChildren(...body); $('dlg-foot').replaceChildren(...buttons);
   d.onclose = () => { d.onclose = null; onClose?.(); };
   d.showModal();
@@ -164,16 +164,30 @@ function savedCam(id) {
 }
 function savedTimer(v) {
   try {
-    if (v === undefined) { const n = +localStorage.getItem(TIMER_KEY); return [3, 5, 10].includes(n) ? n : 3; }
+    if (v === undefined) { const n = +localStorage.getItem(TIMER_KEY); return [3, 5, 10].includes(n) ? n : 5; }
     localStorage.setItem(TIMER_KEY, v);
   } catch {}
 }
 
-for (const [id, L] of Object.entries(LAYOUTS)) $('shoot-layout').append(radio('layout', id, id === doc.layout, shapeOf(L), L.name, () => { doc.layout = id; fitFinder(); }));
-for (const n of [3, 5, 10]) $('shoot-timer').append(radio('timer', n, n === timer, el('span', {}, `${n}초`), null, () => { timer = n; savedTimer(n); syncShoot(); }));
-function radio(name, value, checked, face, label, onpick) {
-  return el('label', {}, el('input', { type: 'radio', name, value, checked, 'aria-label': label, onchange: onpick }), face);
+for (const [id, L] of Object.entries(LAYOUTS)) $('shoot-layout').append(radio('layout', id, id === doc.layout, () => { doc.layout = id; fitFinder(); }, shapeOf(L), el('span', { className: 'nm' }, L.name)));
+for (const n of [3, 5, 10]) $('shoot-timer').append(radio('timer', n, n === timer, () => { timer = n; savedTimer(n); syncShoot(); }, el('span', {}, `${n}초`)));
+function radio(name, value, checked, onpick, ...face) {
+  return el('label', {}, el('input', { type: 'radio', name, value, checked, onchange: onpick }), ...face);
 }
+// 구경하는 포즈. 그림은 assets/poses/{solo,duo,group}-{1~6}.webp, 못 받으면 이름만 남는다
+const POSES = {
+  solo: ['혼자', '브이', '꽃받침', '볼 콕', '머리 위 하트', '만세', '손가락 하트'],
+  duo: ['둘이', '둘이 하트', '등 맞대기', '볼 맞대고 브이', '어깨동무', '마주 보고 웃기', '모자 씌워 주기'],
+  group: ['여럿이', '다 함께 만세', '얼굴 쌓기', '한 줄 어깨동무', '손 한데 모으기', '가리키며 놀라기', '다 함께 브이'],
+};
+function showPoses(who) {
+  $('pose-list').replaceChildren(...POSES[who].slice(1).map((name, i) => el('li', {},
+    el('img', { alt: '', width: 360, height: 300, loading: 'lazy', onerror() { this.remove(); }, src: `assets/poses/${who}-${i + 1}.webp` }), name)));
+}
+for (const [who, [name]] of Object.entries(POSES)) $('pose-who').append(radio('who', who, who === 'solo', () => showPoses(who), el('span', {}, name)));
+showPoses('solo');
+// 폰은 같은 포즈를 창으로 옮겨 보여 주고, 닫으면 조작판에 돌려놓는다
+$('pose-open').onclick = () => dialog('포즈가 고민이라면', [$('poses')], [closeBtn()], () => $('burst').before($('poses')));
 function shapeOf(L) {
   const box = el('span', { className: 'shape' }); box.style.aspectRatio = `${L.w} / ${L.h}`;
   for (const c of L.cuts) {
@@ -301,11 +315,11 @@ const mirror = () => cam?.facing !== 'environment';
 const quota = () => retake ? 1 : BURST;
 const bursted = () => retake ? [] : shots.filter(s => s.burst);
 function syncShoot() {
-  const n = bursted().length, on = !!burst, pc = touch ? '' : ' 스페이스바를 눌러도 돼요.';
+  const n = bursted().length, on = !!burst, pc = touch ? '' : ' 스페이스바를 누르면 바로 찍혀요.';
   const [label, note] = retake ? ['한 장 다시 찍기', '이 사진 한 장만 바꿔요.']
     : n >= BURST ? ['새로 6장 촬영', '전에 찍은 6장을 지우고 다시 찍어요.']
-    : n ? ['이어서 촬영', `${timer}초씩 세면서 남은 ${BURST - n}장을 이어 찍어요. 기다리지 않으려면 바로 찍기를 누르세요.${pc}`]
-    : ['촬영 시작', `${timer}초씩 세면서 6장을 찍어요. 기다리지 않으려면 바로 찍기를 누르세요.${pc}`];
+    : n ? ['이어서 촬영', `${timer}초마다 남은 ${BURST - n}장을 이어 찍어요.${pc}`]
+    : ['촬영 시작', `${timer}초마다 6장을 찍고 4장을 골라요.${pc}`];
   $('fire').querySelector('span').textContent = label; $('shoot-note').textContent = note;
   $('to-pick').hidden = !shots.length || !!retake; $('to-pick').textContent = `고르러 가기 (${shots.length}장)`;
   $('taken').replaceChildren(...Array.from({ length: quota() }, (_, i) => { const s = bursted()[i]; return el('li', {}, s ? thumb(s) : null); }));
@@ -316,7 +330,8 @@ function syncShoot() {
 }
 function thumb(s) { const i = el('img', { src: s.url, alt: '' }); if (s.mirror) i.style.transform = 'scaleX(-1)'; return i; }
 $('to-pick').onclick = async () => { await tail; if (screen === 'shoot') go('pick'); };   // 담는 중인 사진까지 데려간다
-const shootNow = () => { if (burst) burst.now = true; else snap(); };
+// 0에 맞춰 저절로 찍힌 순간의 누름은 그 한 장으로 친다. 바로 찍기로 찍은 뒤에는 곧바로 또 눌러도 된다
+const shootNow = () => { if (!burst) snap(); else if (performance.now() - burst.zero > 500) burst.now = true; };
 $('now').onclick = shootNow;
 $('fire').onclick = startBurst;
 $('stop').onclick = () => { stopBurst(); if (!retake && shots.length) go('pick'); };
@@ -336,9 +351,10 @@ async function startBurst() {
   sound.unlock();
   if (!retake) clearFull();
   $('toast').classList.remove('on');
-  const run = burst = { now: false };
+  const run = burst = { now: false, zero: -Infinity };
+  const from = $('finder').getBoundingClientRect();
   $('shoot').classList.add('shooting');
-  syncShoot(); fitFinder(); $('now').focus({ preventScroll: true });
+  syncShoot(); fitFinder(); glide(from); $('now').focus({ preventScroll: true });
   try {
     while (burst === run && (retake || bursted().length < BURST)) {
       if (!await countdown(run)) return;
@@ -355,6 +371,12 @@ async function startBurst() {
     console.warn(e); if (burst !== run) return;
     stopBurst(); toast('사진을 담지 못했어요. 다시 찍어 주세요.');
   }
+}
+// 조작판이 사라질 때 카메라가 튀지 않게 있던 자리에서 이어서 움직인다
+function glide(from) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const to = $('finder').getBoundingClientRect(), transformOrigin = '0 0';
+  $('finder').animate([{ transformOrigin, transform: `translate(${from.x - to.x}px, ${from.y - to.y}px) scale(${from.width / to.width})` }, { transformOrigin, transform: 'none' }], { duration: 300, easing: 'ease-out' });
 }
 function clearFull() {
   if (bursted().length < BURST) return;
@@ -409,6 +431,7 @@ function keepClip() {
   reel.push(canvasToBlob(c, 'image/jpeg', .85).catch(() => null).finally(() => { c.width = 0; filming = false; }));
 }
 async function capture(run) {
+  if (!run.now) run.zero = performance.now();
   run.now = false;
   const shot = expose(reel);
   $('count').textContent = ''; $('shoot').classList.remove('lit');
@@ -435,17 +458,35 @@ function stopBurst() {
 function enterPick() {
   $('shots').replaceChildren(...shots.map((s, i) => {
     const b = el('button', { type: 'button', className: 'shot' }, thumb(s), el('b', { hidden: true }));
-    b.onclick = () => {
-      if (picks.includes(s.id)) picks = picks.filter(id => id !== s.id);
-      else if (picks.length < 4) picks.push(s.id);
-      else return toast('네 장을 다 골랐어요. 바꾸려면 고른 사진을 먼저 눌러 빼 주세요.');
-      syncPick();
-    };
+    b.onclick = () => choose(s);
     b.shot = s; b.no = i + 1;
-    return el('li', {}, b, el('button', { type: 'button', className: 'tool', 'aria-label': `${i + 1}번째 사진 다시 찍기`, onclick() { sound.unlock(); go('shoot', { retake: s.id }); } }, icon('flip'), '다시 찍기'));
+    return el('li', {}, b, el('button', { type: 'button', className: 'look', 'aria-label': `${i + 1}번째 사진 크게 보기`, onclick: () => lookAt(i) }, icon('look')), el('button', { type: 'button', className: 'tool', 'aria-label': `${i + 1}번째 사진 다시 찍기`, onclick() { sound.unlock(); go('shoot', { retake: s.id }); } }, icon('flip'), '다시 찍기'));
   }));
   $('add-files').disabled = shots.length >= MAX_SHOTS;
   syncPick();
+}
+function choose(s) {
+  if (picks.includes(s.id)) picks = picks.filter(id => id !== s.id);
+  else if (picks.length < 4) picks.push(s.id);
+  else return toast('네 장을 다 골랐어요. 바꾸려면 고른 사진을 먼저 눌러 빼 주세요.');
+  syncPick();
+}
+// 눈을 감았는지 크게 보며 앞뒤로 넘기고, 그 자리에서 고른다
+function lookAt(i) {
+  const turn = (d, name) => el('button', { type: 'button', className: 'turn', 'aria-label': name, onclick: () => show(i + d) }, icon('back'));
+  const photo = el('div', { className: 'photo' }), pickBtn = btn('', () => { choose(shots[i]); show(i); }, true);
+  const show = n => {
+    i = (n + shots.length) % shots.length; const s = shots[i], no = picks.indexOf(s.id) + 1, img = thumb(s);
+    img.alt = `${i + 1}번째 사진`; $('dlg-title').textContent = `${i + 1}번째 사진${no ? `, ${no}번 컷` : ''}`;
+    photo.replaceChildren(img); pickBtn.firstChild.textContent = no ? '빼기' : '고르기';
+  };
+  let from = null;
+  photo.onpointerdown = e => { from = e.clientX; };
+  photo.onpointerup = e => { const d = e.clientX - (from ?? e.clientX); from = null; if (Math.abs(d) > 40) show(i + (d < 0 ? 1 : -1)); };
+  photo.onpointercancel = () => { from = null; };
+  dialog('', [el('div', { className: 'viewer' }, photo, turn(-1, '이전 사진'), turn(1, '다음 사진'))], [closeBtn(), pickBtn], () => { $('dlg').onkeydown = null; }, 'big');
+  $('dlg').onkeydown = e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { e.preventDefault(); show(i + d); } };
+  show(i);
 }
 const pickedEnough = () => picks.length === Math.min(4, shots.length) && picks.length > 0;
 function syncPick() {
@@ -516,13 +557,29 @@ function enterResult() {
   const L = LAYOUTS[doc.layout], strip = doc.layout === 'strip';
   $('photo').width = L.w; $('photo').height = L.h;
   $('result').classList.toggle('tall', strip); $('result').classList.toggle('touch', touch);
-  $('gif').hidden = !four().some(s => s.clip?.length);
+  peek();
   $('sheet').replaceChildren(...Array.from({ length: strip ? 2 : 1 }, () => el('img', { src: result.url, alt: '' })));   // 세로 네컷은 2x6인치 두 장
   $('share').hidden = !canShareFile(result.file);
   $('save-note').textContent = saveHelp(result.file);
   $('photo').parentElement.parentElement.classList.toggle('drop', fresh);
   if (fresh) sound.bells();
   fresh = false;
+}
+// 움직이는 네컷 단추의 작은 견본. 완성 사진의 컷 하나를 먼저 보여 주고, 장면이 준비되면 움직인다
+let peekJob = 0, peekTimer = 0;
+function stopPeek() { peekJob++; clearInterval(peekTimer); }
+async function peek() {
+  stopPeek();
+  const list = four(), i = list.findIndex(s => s.clip?.length), job = peekJob, c = $('gif-view'), ctx = c.getContext('2d'), alive = () => job === peekJob;
+  $('gif').hidden = i < 0; if (i < 0) return;
+  const box = LAYOUTS[doc.layout].cuts[i]; c.width = 200; c.height = Math.round(200 * box.h / box.w);
+  ctx.drawImage($('photo'), box.x, box.y, box.w, box.h, 0, 0, c.width, c.height);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  await wait(700); if (!alive()) return;   // 사진이 내려오는 동안에는 일을 벌이지 않는다
+  const move = await movingCut(doc, list, i, c.width, alive).catch(e => { console.warn(e); return null; });
+  if (!alive() || !(move?.count > 1)) return;
+  let n = 0;
+  peekTimer = setInterval(() => { move.draw(ctx, Math.min(n, move.count - 1)); n = (n + 1) % (move.count + 4); }, 125);   // 끝에서는 정지 컷으로 잠깐 머문다
 }
 const saveHelp = file => sheet(file) ? '공유 창에서 "이미지 저장"을 고르면 사진 앱에 들어가요. 사진을 길게 눌러도 저장할 수 있어요.'
   : env.app ? `이 앱 안에서는 저장할 수 없어서 ${outside}에서 저장하도록 넘겨요.`
@@ -573,7 +630,7 @@ function reset() {
   for (const c of [$('pick-view'), $('deco-view')]) c.width = c.height = 1;
   if (back) history.go(-back); else show('start');
 }
-function dropResult() { dropGif(); if (result) URL.revokeObjectURL(result.url); result = null; $('sheet').replaceChildren(); }
+function dropResult() { dropGif(); stopPeek(); if (result) URL.revokeObjectURL(result.url); result = null; $('sheet').replaceChildren(); }
 function dropGif() { gifJob++; if (gifUrl) URL.revokeObjectURL(gifUrl); gifUrl = null; }
 
 $('phone').onclick = async () => {

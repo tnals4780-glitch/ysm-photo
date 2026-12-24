@@ -1,10 +1,10 @@
 // 시뮬레이터의 보통 사파리(자동화 모드 아님)에서 진짜 터치로 '사진 저장' > 'Save Image'를 누르고, 사진 앱에 들어간 파일을 다시 푼다.
-// 사용: IOS=18 node check/ipad-save.mjs   꾸미기까지는 끼워 넣은 스크립트가 하고, 저장부터는 SavePhoto.swift가 손가락으로 한다.
+// 사용: IOS=18 node check/ipad-save.mjs ipad|iphone   꾸미기까지는 끼워 넣은 스크립트가 하고, 저장부터는 SavePhoto.swift가 손가락으로 한다.
 import { execFileSync, spawn } from 'node:child_process';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';
 import { decode, samePicture } from './saved.mjs';
 
-const out = path.resolve('out/ipad-save'); fs.mkdirSync(out, { recursive: true });
+const kind = process.argv[2] === 'iphone' ? 'iphone' : 'ipad', out = path.resolve('out/' + kind + '-save'); fs.mkdirSync(out, { recursive: true });
 const say = t => { console.log(t); fs.appendFileSync(path.join(out, 'log.txt'), t + '\n'); };
 const simctl = (...a) => execFileSync('xcrun', ['simctl', ...a], { encoding: 'utf8', maxBuffer: 1e8 });
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', wasm: 'application/wasm', webp: 'image/webp', png: 'image/png', jpg: 'image/jpeg', woff2: 'font/woff2', webmanifest: 'application/manifest+json' };
@@ -19,7 +19,10 @@ try {
   await until(() => !$('pick').hidden && document.querySelectorAll('.shot').length === 4); $('to-deco').click();
   await new Promise(r => setTimeout(r, 2500)); $('tab-stickers').click(); await new Promise(r => setTimeout(r, 500));
   [...document.querySelectorAll('#tabbody .opt')].find(b => [b.textContent.trim(), b.getAttribute('aria-label')].includes('눈사람')).click();
-  await until(() => document.querySelector('.stk.on')); $('finish').click(); await until(() => !$('result').hidden);
+  await until(() => document.querySelector('.stk.on')); $('letter-next').click(); await new Promise(r => setTimeout(r, 1000));
+  $('tab-text').click(); await new Promise(r => setTimeout(r, 500)); const line = document.querySelector('input[name=line]'); if (!line) throw Error('아래 글씨 칸이 없다');
+  line.value = '우리 네 번째 겨울'; line.dispatchEvent(new Event('input', { bubbles: true })); line.dispatchEvent(new Event('change', { bubbles: true }));
+  [...document.querySelectorAll('#tabbody .opt')].find(b => b.textContent.trim() === '손글씨').click(); await new Promise(r => setTimeout(r, 1500)); $('finish').click(); await until(() => !$('result').hidden);
   await tell('/result', await (await fetch($('photo').src)).blob());
 } catch (e) { await tell('/failed', String(e && e.stack || e)); }`;   // 사이트의 보안 정책을 그대로 두려고 같은 출처의 파일로 준다
 let got, failed;
@@ -38,8 +41,9 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 let code = 1, shots;
 try {
   const all = JSON.parse(simctl('list', 'devices', 'available', '--json')).devices;
-  const k = Object.keys(all).filter(k => k.includes('iOS-' + (process.env.IOS ?? '')) && all[k].some(d => /^iPad/.test(d.name))).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1);
-  const device = all[k].find(d => /^iPad (Pro|Air)/.test(d.name)) ?? all[k].find(d => /^iPad/.test(d.name));
+  const want = kind === 'iphone' ? /^iPhone \d+( Pro)?$/ : /^iPad/;
+  const k = Object.keys(all).filter(k => k.includes('iOS-' + (process.env.IOS ?? '')) && all[k].some(d => want.test(d.name))).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1);
+  const device = (kind === 'ipad' && all[k].find(d => /^iPad (Pro|Air)/.test(d.name))) || all[k].find(d => want.test(d.name));
   say(`시뮬레이터 ${device.name} ${k.split('.').at(-1)}`);
   if (device.state !== 'Booted') simctl('boot', device.udid);
   simctl('bootstatus', device.udid, '-b');
@@ -65,6 +69,6 @@ try {
   const size = decode(saved, out), same = fs.readFileSync(saved).equals(got), gap = samePicture(made, saved, out);
   say(`사진 앱에 저장된 DCIM/${fresh[0]} ${fs.statSync(saved).size}바이트, 다시 푼 크기 ${size.join('x')}, 원본과 바이트 ${same ? '같음' : '다름'}, 화소 평균 차이 ${gap.toFixed(2)}`);
   if (test !== 0 || size.join() !== '1200,3600' || gap > 3) throw Error('저장본이 완성 사진과 다르거나 터치 시험이 실패했다');
-  say('통과: 아이패드 사진 앱 저장'); code = 0;
+  say('통과: ' + (kind === 'iphone' ? '아이폰' : '아이패드') + ' 사진 앱 저장'); code = 0;
 } catch (e) { say('실패: ' + e.message); }
 clearInterval(shots); server.close(); process.exit(code);

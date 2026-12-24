@@ -18,11 +18,11 @@ http.createServer((q, r) => {
   if (plainCanvas && p === '/index.html') { r.writeHead(200, { 'content-type': TYPES.html }); return r.end(fs.readFileSync('site/index.html', 'utf8').replace('<script type="module"', '<script src="/check-plain.js"></script>\n<script type="module"')); }
   const f = path.join('site', path.normalize(p)); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'content-type': TYPES[path.extname(f).slice(1)] ?? 'application/octet-stream', 'content-length': fs.statSync(f).size }); fs.createReadStream(f).pipe(r);
-}).listen(8080);
-const url = 'http://localhost:8080/';
+}).listen(+process.env.SITE_PORT || 8080);
+const url = `http://localhost:${process.env.SITE_PORT || 8080}/`;
 
 /* WebDriver */
-const port = 4450, driver = process.env.CHROMEDRIVER || (fox ? path.join(process.env.GECKOWEBDRIVER ?? '', 'geckodriver') : kind === 'mac-chrome' ? 'chromedriver' : 'safaridriver');
+const port = +process.env.DRIVER_PORT || 4450, driver = process.env.CHROMEDRIVER || (fox ? path.join(process.env.GECKOWEBDRIVER ?? '', 'geckodriver') : kind === 'mac-chrome' ? 'chromedriver' : 'safaridriver');
 const proc = driver.includes('chromedriver') || fox ? spawn(driver, [`--port=${port}`], { stdio: fox ? 'ignore' : 'inherit' }) : spawn(driver, ['-p', String(port)], { stdio: 'inherit' });
 proc.on('error', e => say('드라이버 오류 ' + e.message));
 async function call(method, p, body) {
@@ -100,6 +100,14 @@ const encodes = async where => say(`  JPG 만들기(${where}): ` + JSON.stringif
 }).catch(e => e.message)));
 // 그래픽 가속 캔버스가 이 컴퓨터에서 정말 그려지는지. 애플 칩 가상 맥의 사파리는 그려도 비어 있고 JPG도 만들지 못한다. 사이트와 상관없는 확인이다
 const canvasWorks = () => js(() => { const a = document.createElement('canvas'); a.width = 1920; a.height = 1080; const g = a.getContext('2d'); g.fillStyle = '#c03020'; g.fillRect(0, 0, 1920, 1080); const b = document.createElement('canvas'); b.width = 192; b.height = 108; const h = b.getContext('2d', { willReadFrequently: true }); h.drawImage(a, 0, 0, 192, 108); const red = h.getImageData(9, 9, 1, 1).data[0]; return new Promise(r => a.toBlob(x => r({ 옮긴빨강: red, JPG: !!x }), 'image/jpeg')); });
+// 네컷 맨 아래 띠의 화소. 화면(#deco-view)과 완성 사진(#photo)을 같은 방법으로 줄여 견준다
+const foot = (sel = '#deco-view') => js(s => { const c = document.querySelector(s), w = c.naturalWidth || c.width, h = c.naturalHeight || c.height, g = document.createElement('canvas'); g.width = 180; g.height = 48; const x = g.getContext('2d', { willReadFrequently: true }); x.drawImage(c, 0, h * 3290 / 3600, w, h * 300 / 3600, 0, 0, 180, 48); return [...x.getImageData(0, 0, 180, 48).data]; }, sel);
+// 보이는 자리. 화면에 없으면 null
+const rects = (...sels) => js(l => l.map(s => { const e = document.querySelector(s), r = e?.getBoundingClientRect(); return r && r.width && r.height && getComputedStyle(e).visibility !== 'hidden' ? { l: r.left, t: r.top, r: r.right, b: r.bottom } : null; }), sels);
+const inside = async (...l) => { const [w, h] = await js(() => [innerWidth, innerHeight]); return l.every(r => r && r.l >= -1 && r.t >= -1 && r.r <= w + 1 && r.b <= h + 1); };
+const apart = (a, b) => a.r <= b.l + 1 || b.r <= a.l + 1 || a.b <= b.t + 1 || b.b <= a.t + 1;
+const posesShown = () => js(async () => { const l = [...document.querySelectorAll('#pose-list img')]; for (let i = 0; i < 40 && !l.every(x => x.complete && x.naturalWidth); i++) await new Promise(r => setTimeout(r, 250)); return l.filter(x => { const r = x.getBoundingClientRect(); return x.naturalWidth && r.width > 40 && r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth; }).length; });
+const title = () => js(() => document.getElementById('dlg-title').textContent);
 const photo = f => fs.readFileSync(path.join('check/photos', f + '.jpg')).toString('base64');
 const grab = async (sel, file) => { const b = await js(async s => { const r = await fetch(document.querySelector(s).src), b = new Uint8Array(await r.arrayBuffer()); let t = ''; for (let i = 0; i < b.length; i += 32768) t += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(t); }, sel), buf = Buffer.from(b, 'base64'); fs.writeFileSync(path.join(out, file), buf); return buf; };
 const jpeg = b => b[0] === 0xFF && b[1] === 0xD8 && b.at(-2) === 0xFF && b.at(-1) === 0xD9;
@@ -119,11 +127,33 @@ try {
     await tap('#retry'); await until(() => !document.getElementById('fire').disabled, 20000, '대신 넣은 영상');
   }
   await wait(1800); await shot('shoot'); await load('촬영 화면'); if (kind === 'mac-safari') await encodes('촬영 전'); check(!await js(() => !!document.querySelector('#shoot-props, #live-beauty')), '촬영 화면에 꾸미기가 없다');
+  { const t = await js(() => [document.querySelector('#shoot-timer input:checked').value, document.getElementById('shoot-note').textContent]); check(t[0] === '5' && t[1].startsWith('5초마다 6장'), '기본은 5초 ' + t); }
+  { const popup = await seen('#pose-open'), w = await js(() => innerWidth); check(popup === w < 900, `포즈는 ${popup ? '창' : '옆 칸'}으로 (폭 ${w})`);
+    if (popup) { await tap('#pose-open'); await wait(600); }
+    let k = await posesShown(); check(k === 6, `혼자 포즈 그림이 보인다 ${k}/6`); await shot('pose-solo');
+    await label('#pose-who label', '여럿이'); k = await posesShown(); check(k === 6 && await js(() => document.querySelector('#pose-list img').src.includes('group-1')), `여럿이로 바꾸면 그림이 바뀐다 ${k}/6`); await shot('pose-group');
+    if (popup) { check(await inside(...await rects('#dlg', '#dlg-foot button')), '포즈 창과 닫기가 화면 안에 있다'); await label('#dlg-foot button', '닫기'); await wait(400); check(!await js(() => document.getElementById('dlg').open) && await js(() => !!document.querySelector('#shoot-panel > #poses')), '포즈 창이 닫히고 제자리로 돌아간다'); } }
+  // 5초로 시작하면 정말 5부터 센다. 확인만 하고 바로 멈춘다
+  await js(() => { window.counts = []; new MutationObserver(() => { const t = document.getElementById('count').textContent; if (t) { counts.push(t); if (counts.length === 1) document.getElementById('stop').click(); } }).observe(document.getElementById('count'), { childList: true, characterData: true, subtree: true }); });
+  await tap('#fire'); await until(() => window.counts.length > 0, 8000, '숫자 세기');
+  { const c = await js(() => counts.join()); check(c === '5' && await seen('#shoot') && await seen('#fire'), '5부터 세고, 그만 찍기로 멈춘다 ' + c); await wait(600); }
   await js(() => { [...document.querySelectorAll('#shoot-timer label')].find(l => /10초/.test(l.textContent)).querySelector('input').click(); }); await tap('#fire'); await wait(1300); await shot('count');
-  const now = await seen('#now2') ? '#now2' : '#now'; check(await seen(now), '세는 중에 바로 찍기가 보인다');
+  const now = '#now';
+  { const [finder, taken, nth, go, stop] = await rects('#finder', '#taken', '#nth', '#now', '#stop'), extra = await rects('.shoot-panel .opts', '#shoot-panel > .poses', '#pose-open', '#shoot-note', '#shoot .back', '#fire'), wide = await js(() => innerWidth > innerHeight && innerHeight <= 520);
+    const all = [finder, taken, nth, go, stop], mid = r => (r.t + r.b) / 2;
+    check(all.every(Boolean) && await inside(...all), '세는 중에 카메라, 여섯 칸, 몇 장째, 바로 찍기, 그만 찍기가 화면 안에 있다');
+    if (all.every(Boolean)) { check(all.every((a, i) => all.every((b, k) => k <= i || apart(a, b))), '서로 겹치지 않는다'); if (!wide) check(nth.r <= go.l && go.r <= stop.l && Math.abs(mid(nth) - mid(go)) < 14 && Math.abs(mid(stop) - mid(go)) < 14, '몇 장째, 바로 찍기, 그만 찍기가 한 줄이다'); }
+    check(extra.every(r => !r), '세는 중에는 설정, 포즈, 안내가 없다 ' + extra.map(r => r ? 1 : 0)); check(await js(() => document.querySelectorAll('#taken li').length === 6 && document.getElementById('nth').textContent === '1 / 6' && /^\d+$/.test(document.getElementById('count').textContent)), '1 / 6과 숫자가 나온다'); }
   const t0 = Date.now(); for (let i = 1; i <= 6 && !await seen('#pick'); i++) { const a = Date.now(); await tap(now); const b = Date.now(); await until(k => document.querySelectorAll('#taken img').length >= k || !document.getElementById('pick').hidden, 30000, i + '번째 사진', i); say(`  ${i}번째: 누르기 ${b - a}ms, 담기 ${Date.now() - b}ms`); }
   await until(() => !document.getElementById('pick').hidden, 20000, '고르기'); check(await js(() => document.querySelectorAll('.shot').length) === 6, `바로 찍기로 여섯 장 (${((Date.now() - t0) / 1000).toFixed(1)}초, 세었으면 60초)`); await wait(1500); await shot('pick');
+  if (kind === 'iphone' || kind === 'android') check(await js(() => { const r = [...document.querySelectorAll('.shot')].map(x => x.getBoundingClientRect()); return new Set(r.map(x => Math.round(x.top))).size === 2 && r.every(x => x.bottom <= innerHeight && x.top >= 0); }), '여섯 장이 두 줄로 한눈에 보인다');
+  await tap('#shots .look'); await wait(500); const big = () => js(() => { const i = document.querySelector('#dlg .viewer img'), r = i?.getBoundingClientRect(); return i?.naturalWidth ? Math.round(r.width) : 0; });
+  { const b = await big(), small = await js(() => document.querySelector('.shot img').getBoundingClientRect().width); check(b > small * 1.8 && await title() === '1번째 사진, 1번 컷', `크게 본다 ${Math.round(small)} -> ${b}px, ${await title()}`); await shot('look'); }
+  await tap('#dlg [aria-label="다음 사진"]'); await wait(300); check(await title() === '2번째 사진, 2번 컷', '다음 사진으로 넘어간다'); await label('#dlg-foot button', '빼기'); await wait(300); check(await title() === '2번째 사진', '그 자리에서 뺀다');
+  for (let i = 0; i < 3; i++) { await tap('#dlg [aria-label="다음 사진"]'); await wait(200); } await label('#dlg-foot button', '고르기'); await wait(300); check(await title() === '5번째 사진, 4번 컷', '그 자리에서 고른다 ' + await title()); await shot('look-pick'); await label('#dlg-foot button', '닫기'); await wait(500);
+  { const l = await js(() => [...document.querySelectorAll('.shot b')].map(b => b.hidden ? '-' : b.textContent).join('')); check(l === '1-234-', '고른 순서가 목록에 남는다 ' + l); }
   say('> 꾸미기로'); await tap('#to-deco'); await wait(1500); say('> 완성하기'); await tap('#finish'); await until(() => !document.getElementById('result').hidden, 90000, '완성'); await wait(1500);
+  { const got = await js(async () => { const c = document.getElementById('gif-view'), g = document.createElement('canvas'); g.width = 40; g.height = 30; const x = g.getContext('2d', { willReadFrequently: true }), set = new Set(); let lit = 0, r; for (const end = performance.now() + 60000; performance.now() < end && set.size < 4;) { x.clearRect(0, 0, 40, 30); x.drawImage(c, 0, 0, 40, 30); const d = x.getImageData(0, 0, 40, 30).data; let on = 0; for (let i = 0; i < d.length; i += 4) on += d[i + 3] > 200 && d[i] + d[i + 1] + d[i + 2] > 60; lit = Math.max(lit, on / 1200); set.add(d.join()); await new Promise(r => setTimeout(r, 170)); } r = c.getBoundingClientRect(); return { 장면: set.size, 채움: +lit.toFixed(2), 폭: Math.round(r.width), 움직임줄이기: matchMedia('(prefers-reduced-motion: reduce)').matches }; }); check(got.채움 > .3 && got.폭 > 20 && (got.장면 >= 4 || got.움직임줄이기), '결과의 작은 견본이 움직인다 ' + JSON.stringify(got)); await shot('result-camera'); }
   if (check(await seen('#gif'), '움직이는 네컷 단추가 있다')) {
     await tap('#gif'); const ms = await until(() => document.querySelector('#dlg img')?.naturalWidth > 0, 140000, '움직이는 네컷'), g = await grab('#dlg img', 'moving.gif'); await shot('gif');
     check(g.toString('latin1', 0, 3) === 'GIF' && g.at(-1) === 0x3B, `움직이는 네컷 ${(g.length / 1e6).toFixed(1)}MB, ${(ms / 1000).toFixed(1)}초`);
@@ -135,6 +165,15 @@ try {
   const feed = () => js((...l) => { const d = new DataTransfer(); l.forEach((b, i) => { const s = atob(b), u = new Uint8Array(s.length); for (let k = 0; k < s.length; k++) u[k] = s.charCodeAt(k); d.items.add(new File([u], `p${i}.jpg`, { type: 'image/jpeg' })); }); const f = document.getElementById('files'); f.files = d.files; f.dispatchEvent(new Event('change', { bubbles: true })); }, photo('group'), photo('front'), photo('glasses'), photo('front'));
   await feed();
   await until(() => !document.getElementById('pick').hidden && document.querySelectorAll('.shot').length === 4, 30000, '사진 불러오기'); await tap('#to-deco'); await wait(2500); await shot('deco');
+  let fontLooks; say('> 프레임 글자와 글꼴'); const name = () => js(() => document.getElementById('letter-name').textContent);
+  { const [p, l, c] = await rects('#deco-view', '#letters', '#cuts'); check(p && l && c && await inside(l, c) && l.t >= p.b - 1 && l.b <= c.t + 1 && l.t - p.b < 80, `글자 단추가 네컷 바로 아래에 있다 ${JSON.stringify([p, l, c])}`);
+    const en = await foot(); check(await name() === 'Merry Christmas', '처음은 원래 글자'); await tap('#letter-next'); await wait(1500); const ko = await foot(); check(await name() === '메리 크리스마스' && diff(en, ko) > 2, `오른쪽 단추로 한글이 된다 (${diff(en, ko).toFixed(1)})`); await shot('letter-ko');
+    await tap('#letter-prev'); await wait(900); check(await name() === 'Merry Christmas' && diff(en, await foot()) < .5, '왼쪽 단추로 돌아온다'); await tap('#letter-next'); await wait(900);
+    await tap('#tab-frame'); await label('#tabbody .opt', '진저 쿠키'); await wait(1500); check(await name() === '메리 크리스마스', '프레임을 바꿔도 언어가 남는다'); await shot('letter-frame'); await label('#tabbody .opt', '벨벳 커튼'); await wait(1200);
+    await tap('#tab-text'); await js(() => { const i = document.querySelector('input[name=line]'); i.value = '우리 네 번째 겨울'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); }); await wait(1200);
+    const names = await js(() => [...document.querySelector('#tabbody .group').querySelectorAll('.opt')].map(b => b.textContent.trim())), looks = []; check(names.length === 4, '아래 글씨의 글꼴 네 개: ' + names.join(', '));
+    for (const f of names) { await label('#tabbody .opt', f); await wait(1200); looks.push(await foot()); await shot('font-' + (looks.length)); }
+    const gaps = looks.flatMap((a, i) => looks.slice(i + 1).map(b => +diff(a, b).toFixed(2))); check(gaps.length === 6 && gaps.every(g => g > .3), '네 글꼴이 서로 다르게 그려진다 ' + gaps); await label('#tabbody .opt', '손글씨'); await wait(1200); fontLooks = Object.fromEntries(names.map((f, i) => [f, looks[i]])); }
   say('> 보정, WebGL2 ' + gl);
   if (fox) say('  얼굴 찾기 방식: ' + JSON.stringify(await js(async () => {
     const base = new URL('vendor/mediapipe/', location.href).href, { FaceLandmarker, FilesetResolver } = await import(base + 'vision_bundle.mjs'), files = await FilesetResolver.forVisionTasks(base.slice(0, -1));
@@ -148,7 +187,7 @@ try {
     await label('.seg label', '끄기'); await wait(900); const off = await pixels(); await label('.seg label', '또렷하게'); await wait(900); const on = await pixels(); check(diff(off, on) > .2, `보정이 들어간다 (${diff(off, on).toFixed(2)})`);
   } else say('보정 안내: ' + await js(() => document.getElementById('tabbody').innerText.replace(/\s+/g, ' ').slice(0, 200)));
   await shot('beauty'); say('> 배경');
-  await js(() => document.querySelectorAll('#cuts input')[1].click()); await tap('#tab-bg'); await wait(700);
+  await js(() => document.querySelectorAll('#cuts input')[1].click()); await tap('#tab-bg'); await wait(700); check(!(await rects('#letters'))[0], '컷 하나를 볼 때는 글자 단추를 숨긴다');
   if (!gl) for (const id of ['bg', 'color', 'props']) { await tap('#tab-' + id); await wait(300); check(await js(() => /쓸 수 없어요/.test(document.getElementById('tabbody').textContent) && !document.querySelector('#tabbody .opt')), '쓸 수 없는 탭은 감추고 알린다 ' + id); }
   else { const plain = await pixels(); await label('#tabbody .opt', '눈 마을');
   const cutMs = await until(() => document.querySelector('.facenote')?.hidden, 90000, '사람 오려내기'); await wait(900); const scene = await pixels(); check(diff(plain, scene) > 6, `배경이 바뀐다 (${diff(plain, scene).toFixed(1)}, ${(cutMs / 1000).toFixed(1)}초)`); await shot('bg');
@@ -171,6 +210,7 @@ try {
   await js(() => document.querySelectorAll('#cuts input')[0].click()); await wait(800); await shot('whole');
   await tap('#finish'); const made = await until(() => !document.getElementById('result').hidden, 90000, '완성'); await wait(1800); await shot('result');
   const jpg = await grab('#photo', 'result.jpg'), size = await js(() => [document.getElementById('photo').naturalWidth, document.getElementById('photo').naturalHeight]); check(jpeg(jpg) && size.join() === '1200,3600', `완성 사진 ${size} ${(jpg.length / 1e6).toFixed(1)}MB (${(made / 1000).toFixed(1)}초)`);
+  { const p = await foot('#photo'), d = Object.entries(fontLooks).map(([f, l]) => [f, +diff(l, p).toFixed(2)]).sort((a, b) => a[1] - b[1]); check(d[0][0] === '손글씨' && d[0][1] < 8, '완성 사진의 아래 글씨가 고른 글꼴(손글씨)과 가장 가깝다 ' + d.join(' ')); }
   await errors('꾸미기와 완성');
   /* ---- 3. 저장 ---- */
   const verify = kind === 'mac-safari' ? (await import('./saved.mjs')).savedPhoto(out, jpg, say) : null;

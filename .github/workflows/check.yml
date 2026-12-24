@@ -5,18 +5,18 @@ on:
 permissions:
   contents: read
 jobs:
-  # 맥 컴퓨터가 붐비면 줄만 서다 취소된다. 서로 다른 종류의 맥 세 대에 나누고, 한 대에서 차례로 돌린다.
+  # 서로 상관없는 기기는 나누어 함께 돌린다. 맥이 붐벼 줄만 서다 취소되면 gh run rerun <번호> --failed
   mac:
-    if: contains(github.event.head_commit.message, 'mac')
+    if: contains(github.event.head_commit.message, 'mac:')
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 70
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: a, os: macos-15, list: 'ipad:26 mac-safari: iphone:26 ipad:18 iphone:18' }
-          - { name: b, os: macos-26, list: 'mac-safari: ipad:26 iphone:26' }
-          - { name: c, os: macos-15-intel, list: 'mac-safari: ipad:18 iphone:18' }
+          - { name: intel-safari, os: macos-15-intel, list: 'mac-safari:' }
+          - { name: ios18, os: macos-15, list: 'iphone:18 ipad:18' }
+          - { name: ios26, os: macos-26, list: 'iphone:26 ipad:26' }
     steps:
       - uses: actions/checkout@v4
       - run: sudo safaridriver --enable
@@ -32,27 +32,30 @@ jobs:
           exit $bad
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "apple-${{ matrix.name }}", path: out, retention-days: 1 }
-  # 아이패드 사진 앱에 정말 들어가는지: 보통 사파리를 진짜 터치로 누르고 저장된 파일을 다시 푼다
+        with: { name: "apple-${{ matrix.name }}", path: out, retention-days: 7 }
+  # 아이패드와 아이폰 사진 앱에 정말 들어가는지: 보통 사파리를 진짜 터치로 누르고 저장된 파일을 다시 푼다
   save:
     if: contains(github.event.head_commit.message, 'save-ipad')
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, ios: 18 }
-          - { os: macos-26, ios: 26 }
-          - { os: macos-15-intel, ios: 18 }
+          - { kind: iphone, os: macos-26, ios: 26 }
+          - { kind: iphone, os: macos-15-intel, ios: 18 }
+          - { kind: ipad, os: macos-26, ios: 26 }
+          - { kind: ipad, os: macos-15-intel, ios: 18 }
     steps:
       - uses: actions/checkout@v4
-      - run: IOS=${{ matrix.ios }} node check/ipad-save.mjs
+      - run: IOS=${{ matrix.ios }} node check/ipad-save.mjs ${{ matrix.kind }}
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "save-${{ matrix.os }}", path: out, retention-days: 7 }
+        with: { name: "save-${{ matrix.kind }}-${{ matrix.ios }}", path: out, retention-days: 7 }
+  # 애플 칩 가상 맥의 사파리는 그래픽 고장으로 멈추는 것이 알려져 있다. 다른 것이 끝난 뒤 결과만 남긴다
   safari:
-    if: contains(github.event.head_commit.message, 'save-safari')
+    needs: [mac, save]
+    if: always() && contains(github.event.head_commit.message, 'save-safari')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -64,7 +67,7 @@ jobs:
       - run: sudo safaridriver --enable; sw_vers; system_profiler SPDisplaysDataType || true
       - run: |
           bad=0
-          for n in 1 2; do node check/device.mjs mac-safari || bad=1; mv out/mac-safari "out/mac-safari-$n"; pkill safaridriver || true; pkill -x Safari || true; sleep 3; done
+          for n in 1; do node check/device.mjs mac-safari || bad=1; mv out/mac-safari "out/mac-safari-$n"; pkill safaridriver || true; pkill -x Safari || true; sleep 3; done
           exit $bad
       - if: always()
         uses: actions/upload-artifact@v4
@@ -97,7 +100,7 @@ jobs:
           script: bash check/android.sh ${{ matrix.kind }}
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "${{ matrix.kind }}", path: out, retention-days: 1 }
+        with: { name: "${{ matrix.kind }}", path: out, retention-days: 7 }
   firefox:
     if: contains(github.event.head_commit.message, 'firefox')
     runs-on: ${{ matrix.os }}
@@ -114,4 +117,4 @@ jobs:
         run: node check/device.mjs firefox
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "firefox-${{ runner.os }}", path: out, retention-days: 1 }
+        with: { name: "firefox-${{ runner.os }}", path: out, retention-days: 7 }

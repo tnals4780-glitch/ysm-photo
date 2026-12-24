@@ -1,5 +1,5 @@
 // 네컷 합성과 화면들이 함께 쓰는 작은 도구. 숫자는 모두 저장 크기(px) 기준이고 그릴 때만 줄인다.
-import { LAYOUTS, FRAMES } from './frames.js';
+import { LAYOUTS, FRAMES, letterOf } from './frames.js';
 import { createBeauty, defaultBeauty, defaultColor } from './beauty.js';
 import { PROPS, preloadProps, drawProps } from './props.js';
 import { loadFaces } from './face.js';
@@ -51,24 +51,26 @@ export function loadImage(src) {
 export const ready = src => { const img = images.get(src)?.img; return img?.complete && img.naturalWidth ? img : null; };
 
 const OVER = { bow: 'assets/over/bow.webp', snow: 'assets/over/snow.webp' };
-const frameOf = doc => FRAMES.find(f => f.id === doc.frame) ?? FRAMES[0];
+export const frameOf = doc => FRAMES.find(f => f.id === doc.frame) ?? FRAMES[0];
 const artOf = (frame, small) => frame.art && (small ? frame.art.replace('.webp', '-s.webp') : frame.art);
 export const sceneSrc = cut => SCENES.find(s => s.id === cut.bg)?.src;
 
+// fit: 맨 아래 글씨에서 다른 글꼴과 비슷한 크기로 보이게 하는 배율
 export const FONTS = [
   { id: 'Bagel Fat One', name: '통통', weight: 400 }, { id: 'NanumSquareRound', name: '또박또박', weight: 800 },
-  { id: 'Gaegu', name: '손글씨', weight: 700 }, { id: 'Gowun Batang', name: '편지', weight: 700 },
+  { id: 'Gaegu', name: '손글씨', weight: 700, fit: 1.25 }, { id: 'Gowun Batang', name: '편지', weight: 700 },
 ];
 const fontCss = (id, size) => `${FONTS.find(f => f.id === id)?.weight ?? 700} ${size}px "${id}"`;
 
 // 캔버스에 쓸 그림과 글꼴을 미리 준비한다. 글꼴은 쓰는 글자 조각만 받는다. small은 사진을 꾸미지 않은 작은 견본용.
 export async function prepare(doc, small = false) {
-  const f = frameOf(doc), list = [artOf(f, small), f.letter];
+  const f = frameOf(doc), list = [artOf(f, small), letterOf(f, doc.lang).src];
+  if (!small) list.push(letterOf(f, 'ko').src, letterOf(f, 'en').src);   // 언어를 넘길 때 글자가 잠깐 비지 않게 짝도 받아 둔다
   if (f.over?.includes('bow-top')) list.push(OVER.bow);
   if (f.over?.includes('snow-cuts')) list.push(OVER.snow);
   for (const s of doc.stickers) if (s.src) list.push(s.src);
   if (!small) list.push(...doc.cuts.map(sceneSrc));
-  const fonts = [[f.font, dateText() + doc.text], ...doc.stickers.filter(s => s.text).map(s => [s.font, s.text])];
+  const fonts = [[doc.font ?? f.font, dateText() + doc.text], ...doc.stickers.filter(s => s.text).map(s => [s.font, s.text])];
   await Promise.all([small || loadProps(doc), ...list.filter(Boolean).map(loadImage), ...fonts.map(([id, t]) => document.fonts.load(fontCss(id, 40), t).catch(() => {}))]);
 }
 
@@ -76,7 +78,7 @@ const newCut = (shot = null, flip = false) => ({
   shot, flip, zoom: 1, x: 0, y: 0, bg: '', level: 'natural', beauty: defaultBeauty(), color: defaultColor(),
   props: { head: null, eyes: null, nose: null, mouth: null }, mix: false,
 });
-export const newDoc = () => ({ layout: 'strip', frame: 'velvet', cuts: [0, 1, 2, 3].map(() => newCut()), stickers: [], strokes: [], text: '', date: true });
+export const newDoc = () => ({ layout: 'strip', frame: 'velvet', cuts: [0, 1, 2, 3].map(() => newCut()), stickers: [], strokes: [], text: '', date: true, font: null, lang: null });   // font와 lang이 비면 프레임의 원래 것을 쓴다
 
 export const pad = n => String(n).padStart(2, '0');
 export function dateText(d = new Date()) { return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}`; }
@@ -190,11 +192,11 @@ function background(ctx, L, frame, small) {
 const round = (path, x, y, w, h, r) => path.roundRect ? path.roundRect(x, y, w, h, r) : path.rect(x, y, w, h);
 
 function footer(ctx, L, frame, doc) {
-  const letter = frame.letter && ready(frame.letter), cx = L.w * (frame.x ?? .5), ratio = letter ? letter.naturalHeight / letter.naturalWidth : 0;
+  const letter = ready(letterOf(frame, doc.lang).src), font = doc.font ?? frame.font, fit = FONTS.find(f => f.id === font)?.fit ?? 1, cx = L.w * (frame.x ?? .5), ratio = letter ? letter.naturalHeight / letter.naturalWidth : 0;
   // 긴 문구는 눌러 찌그러뜨리지 않고 글자 크기를 줄여 폭에 맞춘다
   const write = (text, size, y, room) => {
-    ctx.font = fontCss(frame.font, size);
-    const w = ctx.measureText(text).width; if (w > room) ctx.font = fontCss(frame.font, size * room / w);
+    size *= fit; ctx.font = fontCss(font, size);
+    const w = ctx.measureText(text).width; if (w > room) ctx.font = fontCss(font, size * room / w);
     ctx.fillText(text, cx, y);
   };
   ctx.fillStyle = frame.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -321,6 +323,26 @@ export async function composeFinal(doc, shots) {
   if (joined.big) { joined.big.img.width = 0; joined.big = null; }   // 저장 크기로 만든 것은 다시 쓸 일이 없다
   if (scene) scene.width = 0;
   return out;
+}
+
+// 결과 화면의 작은 견본: 컷 하나의 장면들만 꾸민다. 작아서 얼굴과 사람은 정지 사진에서 찾은 것을 그대로 쓴다.
+export async function movingCut(doc, shots, i, W, alive) {
+  const s = shots[i], cut = doc.cuts[i], L = LAYOUTS[doc.layout], c = L.cuts[i], k = W / c.w, H = Math.round(c.h * k), scenes = [];
+  const add = canvas => scenes.push(renderCut({ canvas, faces: s.faces, person: s.person }, cut, 320));
+  for (const blob of s.clip) {
+    const canvas = await blobToCanvas(blob, 320).catch(() => null); if (!alive()) return null;
+    if (canvas) { add(canvas); canvas.width = 0; }
+    await breathe(); if (!alive()) return null;
+  }
+  if (s.canvas) add(s.canvas);
+  const ink = strokeLayer(W, H, doc.strokes, null, { x: -c.x * k, y: -c.y * k, w: L.w * k, h: L.h * k });
+  return {
+    count: scenes.length,
+    draw(ctx, n) {
+      drawPhoto(ctx, { x: 0, y: 0, w: W, h: H }, scenes[n], cut); ctx.drawImage(ink, 0, 0);
+      ctx.save(); ctx.translate(-c.x * k, -c.y * k); drawStickers(ctx, L.w * k, L.h * k, doc.stickers); ctx.restore();
+    },
+  };
 }
 
 // 셔터 직전에 담아 둔 원본 장면들을 정지 컷과 똑같이 꾸민다. 사람은 장면마다 움직이니 배경도 따로 오려낸다.
