@@ -1,0 +1,24 @@
+name: check
+on:
+  push:
+    branches: [check]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [mac-safari, mac-chrome, iphone, ipad]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo safaridriver --enable
+      - run: sw_vers; system_profiler SPDisplaysDataType | grep -i resolution || true; which chromedriver || true
+      - run: node check/device.mjs ${{ matrix.kind }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.kind }}
+          path: out

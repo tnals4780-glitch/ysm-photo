@@ -1,0 +1,133 @@
+// 진짜 브라우저를 WebDriver로 움직여 촬영부터 저장까지 해 본다. 사용: node check/device.mjs mac-safari|mac-chrome|iphone|ipad|android|tablet
+import { spawn, execSync } from 'node:child_process';
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';
+
+const kind = process.argv[2], out = path.join('out', kind), touch = !kind.startsWith('mac'), ios = kind === 'iphone' || kind === 'ipad', android = kind === 'android' || kind === 'tablet';
+fs.mkdirSync(out, { recursive: true });
+const lines = [], fails = [], say = t => { console.log(t); lines.push(t); fs.writeFileSync(path.join(out, 'log.txt'), lines.join('\n')); };
+const check = (ok, text) => { say(`${ok ? '통과' : '실패'} [${kind}] ${text}`); if (!ok) fails.push(text); return ok; };
+const wait = ms => new Promise(r => setTimeout(r, ms)), sh = c => { try { return execSync(c, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch (e) { return 'ERR ' + (e.stderr || e.message).slice(0, 300); } };
+
+/* 사이트 서버: localhost라야 카메라를 쓸 수 있다 */
+const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', wasm: 'application/wasm', webp: 'image/webp', png: 'image/png', jpg: 'image/jpeg', woff2: 'font/woff2', webmanifest: 'application/manifest+json' };
+http.createServer((q, r) => {
+  let p = decodeURIComponent(new URL(q.url, 'http://x').pathname); if (p.endsWith('/')) p += 'index.html';
+  const f = path.join('site', path.normalize(p)); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); }
+  r.writeHead(200, { 'content-type': TYPES[path.extname(f).slice(1)] ?? 'application/octet-stream', 'content-length': fs.statSync(f).size }); fs.createReadStream(f).pipe(r);
+}).listen(8080);
+const url = 'http://localhost:8080/';
+
+/* WebDriver */
+const port = 4450, driver = process.env.CHROMEDRIVER || (kind === 'mac-chrome' ? 'chromedriver' : 'safaridriver');
+const proc = driver.includes('chromedriver') ? spawn(driver, [`--port=${port}`], { stdio: 'inherit' }) : spawn(driver, ['-p', String(port)], { stdio: 'inherit' });
+proc.on('error', e => say('드라이버 오류 ' + e.message));
+async function call(method, p, body) {
+  const r = await fetch(`http://localhost:${port}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+  const j = await r.json(); if (j.value?.error) throw Error(`${j.value.error}: ${j.value.message}`.slice(0, 500)); return j.value;
+}
+function pickDevice(want) {   // 깔린 시뮬레이터 가운데 가장 새 iOS의 알맞은 기기
+  const all = JSON.parse(execSync('xcrun simctl list devices available --json', { encoding: 'utf8', maxBuffer: 1e8 })).devices;
+  const runtimes = Object.keys(all).filter(k => /iOS/.test(k) && all[k].some(d => want.test(d.name))).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })), k = runtimes.at(-1), d = all[k].find(d => want.test(d.name));
+  return { udid: d.udid, name: d.name, version: k.match(/iOS-([\d-]+)/)[1].replace('-', '.') };
+}
+let caps = { browserName: 'safari' }, device;
+if (ios) {
+  device = pickDevice(kind === 'ipad' ? /^iPad (Pro 11|Air 11|\(|Pro)/ : /^iPhone \d+( Pro)?$/); say(`기기 ${device.name} iOS ${device.version}`);
+  say(sh(`xcrun simctl boot ${device.udid}`)); say(sh(`xcrun simctl bootstatus ${device.udid} -b | tail -1`));
+  caps = { browserName: 'Safari', platformName: 'iOS', 'safari:useSimulator': true, 'safari:deviceUDID': device.udid };
+} else if (kind === 'mac-chrome') caps = { browserName: 'chrome', 'goog:chromeOptions': { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--no-first-run'] } };
+else if (android) caps = { browserName: 'chrome', 'goog:chromeOptions': { androidPackage: 'com.android.chrome', args: ['--no-first-run', '--disable-fre'] } };
+
+let sid;
+for (let i = 0; !sid; i++) { await wait(3000); try { const s = await call('POST', '/session', { capabilities: { alwaysMatch: caps } }); sid = s.sessionId; say(`브라우저 ${s.capabilities.browserName} ${s.capabilities.browserVersion} ${s.capabilities.platformName ?? ''}`); } catch (e) { say('연결 다시: ' + e.message.slice(0, 200)); if (i > 8) { say('실패 브라우저를 열지 못했다'); process.exit(1); } } }
+const S = (m, p, b) => call(m, `/session/${sid}${p}`, b);
+await S('POST', '/timeouts', { script: 150000, pageLoad: 60000 }).catch(e => say(e.message));
+async function js(fn, ...args) {
+  const r = await S('POST', '/execute/async', { script: `const done = arguments[arguments.length - 1], a = [].slice.call(arguments, 0, -1); Promise.resolve().then(() => (${fn})(...a)).then(v => done({ v: v === undefined ? null : v }), e => done({ e: String(e && e.message || e) }));`, args });
+  if (r.e) throw Error('페이지: ' + r.e); return r.v;
+}
+async function until(fn, ms, what, ...args) { const t = Date.now(); for (;;) { const v = await js(fn, ...args); if (v) return Date.now() - t; if (Date.now() - t > ms) throw Error('기다리다 멈춤: ' + what); await wait(250); } }
+let n = 0; const shot = async name => { try { fs.writeFileSync(path.join(out, `${String(++n).padStart(2, '0')}-${name}.png`), Buffer.from(await S('GET', '/screenshot'), 'base64')); } catch (e) { say('화면 저장 실패 ' + e.message.slice(0, 120)); } };
+const seen = sel => js(s => { const e = document.querySelector(s); return !!e && !e.closest('[hidden]') && e.getClientRects().length > 0; }, sel);
+async function tap(sel) {   // 진짜 누르기. 안 되면 까닭을 남기고 스크립트로 누른다
+  const [[, id]] = Object.entries(await S('POST', '/element', { using: 'css selector', value: sel }));
+  try { await S('POST', `/element/${id}/click`, {}); } catch (e) { say(`참고: ${sel} 누르기 대신 스크립트 (${e.message.slice(0, 140)})`); await js(s => document.querySelector(s).click(), sel); }
+}
+const label = (sel, text) => js((s, t) => { const e = [...document.querySelectorAll(s)].find(x => x.textContent.trim() === t || x.getAttribute('aria-label') === t); if (!e) throw Error('없음: ' + t); e.dataset.pick = Date.now(); document.querySelectorAll('[data-pick]').forEach(x => { if (x !== e) delete x.dataset.pick; }); }, sel, text).then(() => tap('[data-pick]'));
+const drag = (a, b) => S('POST', '/actions', { actions: [{ type: 'pointer', id: 'p1', parameters: { pointerType: touch ? 'touch' : 'mouse' }, actions: [{ type: 'pointerMove', duration: 0, x: Math.round(a.x), y: Math.round(a.y) }, { type: 'pointerDown', button: 0 }, { type: 'pause', duration: 60 }, { type: 'pointerMove', duration: 250, x: Math.round((a.x + b.x) / 2), y: Math.round((a.y + b.y) / 2) }, { type: 'pointerMove', duration: 250, x: Math.round(b.x), y: Math.round(b.y) }, { type: 'pointerUp', button: 0 }] }] });
+const pixels = () => js(() => { const c = document.getElementById('deco-view'), g = document.createElement('canvas'); g.width = 80; g.height = 60; const x = g.getContext('2d'); x.drawImage(c, 0, 0, 80, 60); return [...x.getImageData(0, 0, 80, 60).data]; });
+const diff = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length;
+async function open() {
+  await S('POST', '/url', { url }); await js(() => {
+    window.errs = []; addEventListener('error', e => errs.push(e.message)); addEventListener('unhandledrejection', e => errs.push('거부 ' + (e.reason?.message ?? e.reason)));
+    for (const k of ['error', 'warn']) { const f = console[k]; console[k] = (...a) => { errs.push(k + ' ' + a.map(x => x?.message ?? x).join(' ')); f.apply(console, a); }; }
+    return document.fonts.ready.then(() => 1);
+  });
+  await until(() => typeof document.getElementById('go-shoot').onclick === 'function', 30000, '첫 화면');
+}
+const errors = async where => { const l = (await js(() => window.errs)).filter(e => !/INFO|XNNPACK|odml|OpenGL|Graph successfully|gl_context|landmark_projection|inference_feedback|Feedback manager|NORM_RECT|unsupported in/i.test(e)); check(!l.length, `${where}: 오류 없음 ${l.slice(0, 4).join(' | ').slice(0, 500)}`); };
+const photo = f => fs.readFileSync(path.join('check/photos', f + '.jpg')).toString('base64');
+const grab = async (sel, file) => { const b = await js(async s => { const r = await fetch(document.querySelector(s).src), b = new Uint8Array(await r.arrayBuffer()); let t = ''; for (let i = 0; i < b.length; i += 32768) t += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(t); }, sel), buf = Buffer.from(b, 'base64'); fs.writeFileSync(path.join(out, file), buf); return buf; };
+const jpeg = b => b[0] === 0xFF && b[1] === 0xD8 && b.at(-2) === 0xFF && b.at(-1) === 0xD9;
+
+try {
+  if (!touch) await S('POST', '/window/rect', { x: 0, y: 0, width: 1440, height: 900 }).catch(e => say(e.message));
+  /* ---- 1. 카메라로 찍고 움직이는 네컷까지 ---- */
+  await open(); say('크기 ' + JSON.stringify(await js(() => ({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio, ua: navigator.userAgent, 터치: navigator.maxTouchPoints, 공유: !!navigator.canShare?.({ files: [new File(['x'], 'a.jpg', { type: 'image/jpeg' })] }) }))));
+  await wait(1500); await shot('start'); await tap('#go-shoot');
+  await until(() => !document.getElementById('fire').disabled || !document.getElementById('trouble').hidden, 40000, '카메라');
+  if (await seen('#trouble')) {
+    say('카메라 안내: ' + await js(() => document.getElementById('trouble').innerText.replace(/\s+/g, ' '))); await shot('trouble');
+    // 카메라가 없는 컴퓨터에서는 사진으로 만든 영상을 대신 흘려 보낸다
+    await js(async b => { const i = new Image(); i.src = 'data:image/jpeg;base64,' + b; await i.decode(); const c = document.createElement('canvas'); c.width = 1440; c.height = 1080; const g = c.getContext('2d'); let t = 0; const paint = () => { t++; const m = Math.sin(t / 6) * 30; g.drawImage(i, m - 30, -20, 1500, 1125); }; paint(); setInterval(paint, 60); navigator.mediaDevices.getUserMedia = async () => c.captureStream(20); }, photo('group'));
+    await tap('#retry'); await until(() => !document.getElementById('fire').disabled, 20000, '대신 넣은 영상');
+  }
+  await wait(1800); await shot('shoot'); check(!await js(() => !!document.querySelector('#shoot-props, #live-beauty')), '촬영 화면에 꾸미기가 없다');
+  await js(() => { [...document.querySelectorAll('#shoot-timer label')].find(l => /10초/.test(l.textContent)).querySelector('input').click(); }); await tap('#fire'); await wait(1300); await shot('count');
+  const now = await seen('#now2') ? '#now2' : '#now'; check(await seen(now), '세는 중에 바로 찍기가 보인다');
+  const t0 = Date.now(); for (let i = 1; i <= 6 && !await seen('#pick'); i++) { await tap(now); await until(k => document.querySelectorAll('#taken img').length >= k || !document.getElementById('pick').hidden, 8000, i + '번째 사진', i); }
+  await until(() => !document.getElementById('pick').hidden, 8000, '고르기'); check(await js(() => document.querySelectorAll('.shot').length) === 6, `바로 찍기로 여섯 장 (${((Date.now() - t0) / 1000).toFixed(1)}초, 세었으면 60초)`); await shot('pick');
+  await tap('#to-deco'); await wait(1500); await tap('#finish'); await until(() => !document.getElementById('result').hidden, 90000, '완성'); await wait(1500);
+  if (check(await seen('#gif'), '움직이는 네컷 단추가 있다')) {
+    await tap('#gif'); const ms = await until(() => document.querySelector('#dlg img')?.naturalWidth > 0, 140000, '움직이는 네컷'), g = await grab('#dlg img', 'moving.gif'); await shot('gif');
+    check(g.toString('latin1', 0, 3) === 'GIF' && g.at(-1) === 0x3B, `움직이는 네컷 ${(g.length / 1e6).toFixed(1)}MB, ${(ms / 1000).toFixed(1)}초`);
+  }
+  await errors('촬영과 움직이는 네컷');
+
+  /* ---- 2. 사진을 불러와 꾸미고 저장 ---- */
+  await S('POST', '/execute/sync', { script: 'window.onbeforeunload = null;', args: [] }); await open();
+  await js((...l) => { const d = new DataTransfer(); l.forEach((b, i) => { const s = atob(b), u = new Uint8Array(s.length); for (let k = 0; k < s.length; k++) u[k] = s.charCodeAt(k); d.items.add(new File([u], `p${i}.jpg`, { type: 'image/jpeg' })); }); const f = document.getElementById('files'); f.files = d.files; f.dispatchEvent(new Event('change', { bubbles: true })); }, photo('group'), photo('front'), photo('glasses'), photo('front'));
+  await until(() => !document.getElementById('pick').hidden && document.querySelectorAll('.shot').length === 4, 30000, '사진 불러오기'); await tap('#to-deco'); await wait(1200); await shot('deco');
+  await tap('#tab-beauty'); const face = await until(() => document.querySelector('.facenote')?.hidden, 100000, '얼굴 찾기'); check(true, `얼굴을 찾았다 (${(face / 1000).toFixed(1)}초)`);
+  await label('.seg label', '끄기'); await wait(900); const off = await pixels(); await label('.seg label', '또렷하게'); await wait(900); const on = await pixels(); check(diff(off, on) > .2, `보정이 들어간다 (${diff(off, on).toFixed(2)})`); await shot('beauty');
+  await js(() => document.querySelectorAll('#cuts input')[1].click()); await tap('#tab-bg'); await wait(700); const plain = await pixels(); await label('#tabbody .opt', '눈 마을');
+  const cutMs = await until(() => document.querySelector('.facenote')?.hidden, 90000, '사람 오려내기'); await wait(900); const scene = await pixels(); check(diff(plain, scene) > 6, `배경이 바뀐다 (${diff(plain, scene).toFixed(1)}, ${(cutMs / 1000).toFixed(1)}초)`); await shot('bg');
+  await tap('#tab-props'); await label('#tabbody .opt', '산타 모자'); await wait(1500); const hat = await pixels(); check(diff(scene, hat) > .4, `소품이 씌워진다 (${diff(scene, hat).toFixed(2)})`); await shot('props');
+  const none = await js(() => [...document.querySelectorAll('#tabbody .opt')].some(b => b.textContent.trim() === '없음'));
+  if (none) { await js(() => document.querySelector('#tabbody .opt').click()); await wait(900); check(diff(scene, await pixels()) < .2, '없음을 누르면 소품이 빠진다'); await label('#tabbody .opt', '산타 모자'); }
+  await tap('#tab-stickers'); await label('#tabbody .opt', '눈사람'); await until(() => !!document.querySelector('.stk.on'), 8000, '스티커'); await wait(500);
+  const box = () => js(() => { const r = document.querySelector('.stk.on').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }), a = await box(), b = { x: a.x + (await js(() => innerWidth / 2) > a.x ? 70 : -70), y: a.y - 50 };
+  await drag(a, b); await wait(400); const c = await box(); check(Math.hypot(c.x - b.x, c.y - b.y) < 6, `스티커가 손을 따라온다 (${Math.round(c.x - a.x)}, ${Math.round(c.y - a.y)})`);
+  await label('#tabbody .opt', '트리'); await wait(700); const a2 = await box(), b2 = { x: a2.x, y: a2.y - 60 }; await drag(a2, b2); await wait(400); const c2 = await box(); check(Math.hypot(c2.x - b2.x, c2.y - b2.y) < 6, '두 번째 스티커도 따라온다'); await shot('stickers');
+  await tap('#tab-draw'); await wait(300); const mid = await js(() => { const r = document.getElementById('paper').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height * .2, w: r.width }; }), dry = await pixels(); await drag({ x: mid.x - mid.w * .25, y: mid.y }, { x: mid.x + mid.w * .25, y: mid.y + 30 }); await wait(400); check(diff(dry, await pixels()) > .05, '그림이 그려진다');
+  if (await seen('#zoom-in')) {
+    check(await js(() => document.getElementById('zoom-out').disabled), '기본 크기보다 작아지지 않는다'); await tap('#zoom-in'); await tap('#zoom-in'); await wait(500); check(await js(() => document.getElementById('zoom-fit').textContent) === '200%', '화면 확대'); await shot('zoom');
+    check(await js(() => { const s = document.getElementById('deco-stage'); return s.scrollWidth <= s.clientWidth && s.scrollHeight <= s.clientHeight && visualViewport.scale < 1.01; }), '확대해도 스크롤이 없다'); await tap('#zoom-fit');
+    if (touch) { const m = await js(() => { const r = document.getElementById('paper').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }), f = (id, s) => ({ type: 'pointer', id, parameters: { pointerType: 'touch' }, actions: [{ type: 'pointerMove', duration: 0, x: Math.round(m.x + s * 30), y: Math.round(m.y) }, { type: 'pointerDown', button: 0 }, { type: 'pointerMove', duration: 400, x: Math.round(m.x + s * 75), y: Math.round(m.y) }, { type: 'pointerUp', button: 0 }] });
+      try { await S('POST', '/actions', { actions: [f('f1', -1), f('f2', 1)] }); await wait(500); const z = await js(() => [document.getElementById('zoom-fit').textContent, visualViewport.scale]); check(parseInt(z[0]) > 150 && z[1] < 1.01, `두 손가락으로 확대된다 ${z}`); } catch (e) { say('참고: 두 손가락은 이 드라이버로 못 해 봤다 ' + e.message.slice(0, 160)); }
+      await S('DELETE', '/actions').catch(() => {}); if (await js(() => !document.getElementById('zoom-out').disabled)) await tap('#zoom-fit'); }
+  }
+  await js(() => document.querySelectorAll('#cuts input')[0].click()); await wait(800); await shot('whole');
+  await tap('#finish'); const made = await until(() => !document.getElementById('result').hidden, 90000, '완성'); await wait(1800); await shot('result');
+  const jpg = await grab('#photo', 'result.jpg'), size = await js(() => [document.getElementById('photo').naturalWidth, document.getElementById('photo').naturalHeight]); check(jpeg(jpg) && size.join() === '1200,3600', `완성 사진 ${size} ${(jpg.length / 1e6).toFixed(1)}MB (${(made / 1000).toFixed(1)}초)`);
+  await errors('꾸미기와 완성');
+  /* ---- 3. 저장 ---- */
+  await tap('#save'); await wait(ios ? 4000 : 3500); say('저장 뒤 안내: ' + await js(() => document.getElementById('toast').textContent + ' / ' + document.getElementById('save-note').textContent).catch(e => e.message.slice(0, 100)));
+  if (ios) { say(sh(`xcrun simctl io ${device.udid} screenshot ${path.join(out, 'share-sheet.png')}`).slice(0, 200)); }
+  else {
+    let file; for (let i = 0; i < 10 && !file; i++) { await wait(1000); if (android) { const l = sh('adb shell ls -l /sdcard/Download/'); if (/\.jpg/.test(l) && !/crdownload/.test(l)) { say(l); sh(`adb pull /sdcard/Download/. ${out}`); file = fs.readdirSync(out).filter(f => /YSM.*\.jpg$/i.test(f)).map(f => path.join(out, f))[0]; } } else { const d = path.join(os.homedir(), 'Downloads'); file = fs.readdirSync(d).filter(f => /\.jpe?g$/i.test(f)).map(f => path.join(d, f))[0]; } }
+    if (check(!!file, '저장한 파일이 있다 ' + (file ? path.basename(file) : sh('ls -la ~/Downloads | tail -5')))) { const s = fs.readFileSync(file); check(jpeg(s) && s.length === jpg.length, `저장한 파일이 온전한 JPG다 ${(s.length / 1e6).toFixed(1)}MB`); }
+  }
+} catch (e) { check(false, '중단: ' + e.message.slice(0, 400)); await shot('stopped'); await errors('멈춘 자리').catch(() => {}); if (ios) sh(`xcrun simctl io ${device.udid} screenshot ${path.join(out, 'stopped-device.png')}`); }
+say(fails.length ? `\n실패 ${fails.length}개` : '\n모두 통과');
+await Promise.race([S('DELETE', '').catch(() => {}), wait(5000)]); proc.kill(); process.exit(fails.length ? 1 : 0);

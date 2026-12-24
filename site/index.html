@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: data: https://0.peerjs.com wss://0.peerjs.com; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1F4B3F">
+<title>YSM사진관 크리스마스 에디션</title>
+<meta name="description" content="커튼을 열고 네 컷을 찍어 크리스마스 사진 한 장으로 만들어요. 앱 설치도 회원가입도 없어요.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:site_name" content="YSM사진관">
+<meta property="og:title" content="YSM사진관 크리스마스 에디션">
+<meta property="og:description" content="커튼을 열고 네 컷을 찍어 크리스마스 사진 한 장으로 만들어요.">
+<meta property="og:url" content="https://tnals4780-glitch.github.io/ysm-photo/">
+<meta property="og:image" content="https://tnals4780-glitch.github.io/ysm-photo/assets/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="assets/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="stylesheet" href="vendor/fonts/fonts.css">
+<link rel="stylesheet" href="css-dfae86c8/app.css">
+<script type="module" src="js-dfae86c8/app.js"></script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 5L4 10l5 5M4 10h10a6 6 0 010 12h-3" transform="translate(0 -1.5)"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.500 9.500zM15.500 9a4.200 4.200 0 010 6M18 6.500a8 8 0 010 11"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM16 9.500l5 5M21 9.500l-5 5"/></symbol>
+  <symbol id="i-flip" viewBox="0 0 24 24"><path d="M4 11a8 8 0 0114-4.500L20 9M20 4v5h-5M20 13a8 8 0 01-14 4.500L4 15M4 20v-5h5"/></symbol>
+  <symbol id="i-turn" viewBox="0 0 24 24"><path d="M5 19L19 5M12 5h7v7M12 19H5v-7"/></symbol>
+</svg>
+
+<noscript><p class="nojs">자바스크립트가 꺼져 있어 사진을 찍을 수 없어요. 브라우저 설정에서 자바스크립트를 켜 주세요.</p></noscript>
+
+<main id="app">
+
+<section id="start" class="screen start" hidden>
+  <div class="start-name">
+    <h1 tabindex="-1" aria-label="YSM사진관" translate="no"><span>YSM</span><span>사진관</span></h1>
+    <p>크리스마스 에디션</p>
+  </div>
+  <div class="booth" aria-hidden="true">
+    <div class="arch"><div class="boots"></div><div class="curtain"></div></div>
+    <div class="garland"></div>
+    <div class="hung"><canvas id="sample"></canvas></div>
+  </div>
+  <div class="start-do">
+    <div id="inapp" class="inapp" hidden>
+      <p id="inapp-text"></p>
+      <div class="row"><button class="btn" id="inapp-open" type="button"></button><button class="btn" id="inapp-copy" type="button">주소 복사</button></div>
+    </div>
+    <button class="main" id="go-shoot" type="button"><span>커튼 열고 촬영하기</span></button>
+    <div class="row">
+      <button class="btn" id="go-files" type="button">사진 불러와서 만들기</button>
+      <button class="btn" id="go-share" type="button">친구에게 주소 보내기</button>
+    </div>
+    <p class="note">사진은 이 기기 안에서만 만들어져요. 서버에 올라가지 않아요.</p>
+  </div>
+  <div class="start-qr"><div id="start-qr"></div><p>카메라로 비추면<br>폰에서 열려요</p></div>
+</section>
+
+<section id="shoot" class="screen work shoot" hidden>
+  <header class="bar">
+    <button class="tool back" type="button" data-back><svg class="ico" aria-hidden="true"><use href="#i-back"/></svg><span>처음으로</span></button>
+    <h1 class="sr" tabindex="-1">촬영</h1>
+    <button class="tool push" id="to-pick" type="button" hidden></button>
+  </header>
+  <div class="stage" id="finder-stage">
+    <div class="finder" id="finder">
+      <canvas id="view" role="img" aria-label="카메라 미리보기"></canvas>
+      <div class="drape" id="drape"><i></i><i></i></div>
+      <p class="wait" id="wait">카메라를 허용해 주세요</p>
+      <div class="flash" id="flash"></div>
+    </div>
+    <div class="count" id="count" aria-hidden="true"></div>
+    <div class="trouble" id="trouble" role="alert" hidden>
+      <h2></h2><p></p>
+      <div class="row"><button class="btn" id="retry" type="button">다시 켜기</button><button class="btn" id="trouble-files" type="button">사진 불러오기</button></div>
+    </div>
+  </div>
+  <div class="panel shoot-panel" id="shoot-panel">
+    <div class="opts">
+      <fieldset class="seg shapes" id="shoot-layout"><legend>모양</legend></fieldset>
+      <fieldset class="seg" id="shoot-timer"><legend>촬영 시간</legend></fieldset>
+    </div>
+    <label class="cam-pick" id="cam-pick" hidden><span>카메라</span><select id="cam-list" name="camera"></select></label>
+    <div class="toggles">
+      <button class="tool" id="swap-cam" type="button" hidden><svg class="ico" aria-hidden="true"><use href="#i-flip"/></svg><span>카메라 바꾸기</span></button>
+      <button class="tool" id="sound" type="button" aria-pressed="true"><svg class="ico" aria-hidden="true"><use href="#i-sound"/></svg><span>소리</span><i class="sw"></i></button>
+    </div>
+    <div class="row shoot-do"><button class="btn" id="now" type="button">바로 찍기</button><button class="main" id="fire" type="button" disabled><span>촬영 시작</span></button></div>
+    <p class="note" id="shoot-note">6장을 이어서 찍고, 그중 네 장을 골라요.</p>
+  </div>
+  <div class="burst" id="burst" hidden>
+    <ol class="taken" id="taken"></ol>
+    <div class="row"><strong id="nth"></strong><button class="main" id="now2" type="button"><span>바로 찍기</span></button><button class="btn" id="stop" type="button">그만 찍기</button></div>
+  </div>
+</section>
+
+<section id="pick" class="screen work pick" hidden>
+  <header class="bar">
+    <button class="tool back" type="button" data-back><svg class="ico" aria-hidden="true"><use href="#i-back"/></svg><span>뒤로</span></button>
+  </header>
+  <div class="stage"><canvas id="pick-view" role="img" aria-label="고른 사진으로 만든 네컷 미리보기"></canvas></div>
+  <div class="panel">
+    <div class="panel-head"><h1 tabindex="-1">네 장을 골라 주세요</h1><p id="pick-note"></p></div>
+    <ul class="shots" id="shots"></ul>
+    <div class="panel-foot"><button class="btn" id="add-files" type="button">사진 추가</button><button class="main" id="to-deco" type="button"><span>꾸미러 가기</span></button></div>
+  </div>
+</section>
+
+<section id="decorate" class="screen work deco" hidden>
+  <header class="bar">
+    <button class="tool back" type="button" data-back aria-label="사진 고르기로 돌아가기"><svg class="ico" aria-hidden="true"><use href="#i-back"/></svg></button>
+    <h1 class="sr" tabindex="-1">꾸미기</h1>
+    <button class="tool" id="undo" type="button" disabled><svg class="ico" aria-hidden="true"><use href="#i-undo"/></svg><span>되돌리기</span></button>
+    <button class="main small push" id="finish" type="button"><span>완성하기</span></button>
+  </header>
+  <div class="stage" id="deco-stage"><div class="paper" id="paper"><canvas id="deco-view" role="img" aria-label="꾸미는 중인 네컷"></canvas></div></div>
+  <div class="cuts" id="cuts"></div>
+  <div class="panel">
+    <div class="tabs" id="tabs" role="tablist" aria-label="꾸미기 도구"></div>
+    <div class="tabbody" id="tabbody" role="tabpanel" tabindex="-1"></div>
+  </div>
+</section>
+
+<section id="result" class="screen result" hidden>
+  <h1 tabindex="-1">사진이 나왔어요</h1>
+  <div class="outlet"><div class="slot"></div><div class="tray"><img id="photo" alt="완성한 네컷 사진"></div></div>
+  <div class="result-do">
+    <button class="main" id="save" type="button"><span>사진 저장</span></button>
+    <div class="acts">
+      <button class="btn" id="share" type="button">공유하기</button>
+      <button class="btn pc" id="phone" type="button">폰으로 받기</button>
+      <button class="btn pc" id="print" type="button">인쇄하기</button>
+      <button class="btn" id="gif" type="button">움직이는 네컷 만들기</button>
+      <button class="btn" id="redo" type="button">다시 꾸미기</button>
+      <button class="btn" id="again" type="button">새로 찍기</button>
+    </div>
+  </div>
+  <p class="note" id="save-note"></p>
+</section>
+
+<section id="receive" class="screen receive" hidden>
+  <h1 tabindex="-1">사진 받는 중</h1>
+  <p id="receive-text" role="status">PC와 연결하고 있어요. PC 화면을 그대로 켜 두세요.</p>
+  <img id="got" alt="받은 네컷 사진" hidden>
+  <button class="main" id="got-save" type="button" hidden><span>사진 저장</span></button>
+  <p class="note" id="got-note" hidden></p>
+  <button class="btn" id="got-retry" type="button" hidden>다시 받기</button>
+  <button class="btn" id="got-start" type="button">나도 찍어 보기</button>
+</section>
+
+</main>
+
+<dialog id="dlg" aria-labelledby="dlg-title"><h2 id="dlg-title"></h2><div id="dlg-body"></div><div class="row" id="dlg-foot"></div></dialog>
+<div id="sheet" aria-hidden="true"></div>
+<p id="toast" role="status" aria-live="polite"></p>
+<input id="files" type="file" accept="image/*" multiple hidden aria-label="사진 불러오기">
+</body>
+</html>
