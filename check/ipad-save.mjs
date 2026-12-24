@@ -48,7 +48,9 @@ try {
   const files = () => fs.existsSync(dcim) ? fs.readdirSync(dcim, { recursive: true }).filter(f => /\.(jpe?g|heic|png)$/i.test(f)) : [];
   // 막 켜진 시뮬레이터는 주소 열기에 답하지 않을 때가 있다
   for (let i = 1; ; i++) { try { simctl('launch', device.udid, 'com.apple.mobilesafari'); await wait(5000); simctl('openurl', device.udid, 'http://localhost:8080/'); break; } catch (e) { say(`참고: 주소 열기 ${i}번째 실패 ${e.message.slice(0, 200)}`); if (i === 6) throw e; await wait(15000); } }
-  for (let i = 0; !got && !failed; i++) { if (i > 180) { simctl('io', device.udid, 'screenshot', path.join(out, 'stuck.png')); throw Error('꾸민 사진이 만들어지지 않았다'); } await wait(1000); }
+  let opened = false;   // 주소 열기가 성공했다고 하고도 첫 화면에 머무는 때가 있어, 페이지를 가져가지 않으면 다시 연다
+  server.on('request', q => { if (q.url === '/') opened = true; });
+  for (let i = 0; !got && !failed; i++) { if (!opened && i % 40 === 39) { say('참고: 페이지를 가져가지 않아 다시 연다'); try { simctl('openurl', device.udid, 'http://localhost:8080/'); } catch {} } if (i > 240) { simctl('io', device.udid, 'screenshot', path.join(out, 'stuck.png')); throw Error('꾸민 사진이 만들어지지 않았다'); } await wait(1000); }
   if (failed) throw Error('페이지: ' + failed);
   const made = path.join(out, 'result.jpg'); fs.writeFileSync(made, got);
   say(`꾸민 사진 ${got.length}바이트 ${decode(made, out).join('x')}`);
