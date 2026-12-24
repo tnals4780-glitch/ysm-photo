@@ -4,35 +4,32 @@ final class SavePhoto: XCTestCase {
     let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
     let spring = XCUIApplication(bundleIdentifier: "com.apple.springboard")
 
-    func find(_ labels: [String]) -> XCUIElement? {
-        for app in [safari, spring] {
-            for query in [app.cells, app.buttons, app.staticTexts] {
-                let item = query.matching(NSPredicate(format: "label IN %@", labels)).firstMatch
-                if item.exists && item.isHittable { return item }
-            }
-        }
-        return nil
+    func item(_ app: XCUIApplication, _ labels: [String]) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", labels)).firstMatch
     }
 
     func testSave() {
         safari.activate()
         let save = safari.webViews.buttons["사진 저장"].firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout: 30), "no save button")
+        XCTAssertTrue(save.waitForExistence(timeout: 60), "no save button")
         save.tap()
-        sleep(4)
-        for _ in 0..<8 {
-            if let item = find(["Save Image"]) {
-                item.tap()
-                sleep(3)
-                find(["Allow", "Add Photos Only", "Allow Full Access", "OK"])?.tap()
-                sleep(3)
-                return
-            }
-            if let more = find(["View More"]) { more.tap() }
-            else if let copy = find(["Copy"]) { copy.swipeUp() }
-            sleep(2)
+        // 느린 시뮬레이터에서는 공유 창이 늦게 찬다. 다 찰 때까지 다른 곳을 만지지 않는다.
+        let image = item(safari, ["Save Image"])
+        if !image.waitForExistence(timeout: 90) {
+            let more = item(safari, ["View More"])
+            if more.exists { more.tap() }
         }
-        print(safari.debugDescription)
-        XCTFail("Save Image not found")
+        guard image.waitForExistence(timeout: 30) else {
+            print(safari.debugDescription)
+            return XCTFail("Save Image not found")
+        }
+        sleep(3)
+        image.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        sleep(4)
+        for app in [spring, safari] {
+            let allow = item(app, ["Allow", "Add Photos Only", "Allow Full Access"])
+            if allow.exists { allow.tap(); break }
+        }
+        sleep(4)
     }
 }

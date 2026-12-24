@@ -53,7 +53,7 @@ try {
   const made = path.join(out, 'result.jpg'); fs.writeFileSync(made, got);
   say(`꾸민 사진 ${got.length}바이트 ${decode(made, out).join('x')}`);
   const before = new Set(files()); say(`저장 전 사진 앱 파일 ${before.size}개`);
-  let n = 0; shots = setInterval(() => spawn('xcrun', ['simctl', 'io', device.udid, 'screenshot', path.join(out, `tap-${String(++n).padStart(2, '0')}.png`)], { stdio: 'ignore' }), 4000);
+  let n = 0; shots = setInterval(() => spawn('xcrun', ['simctl', 'io', device.udid, 'screenshot', '--type=jpeg', path.join(out, `tap-${String(++n).padStart(2, '0')}.jpg`)], { stdio: 'ignore' }), 8000);
   const test = await new Promise(r => spawn('bash', ['check/save-photo.sh', device.udid, out], { stdio: 'inherit', timeout: 900000 }).on('exit', r));
   clearInterval(shots); say('진짜 터치 시험 종료 코드 ' + test);
   let fresh = []; for (let i = 0; i < 20 && !fresh.length; i++) { await wait(1000); fresh = files().filter(f => !before.has(f)); }
