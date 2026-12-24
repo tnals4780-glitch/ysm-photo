@@ -7,7 +7,7 @@ import { SCENES, loadCutter, drawScene } from './cutout.js';
 import { blobToCanvas } from './camera.js';
 
 // 무대와 조작판을 좌우로 나누는 조건. app.css의 같은 @media와 함께 바꾼다.
-export const wide = matchMedia('(min-width: 900px), (orientation: landscape) and (max-height: 520px)');
+export const wide = matchMedia('(orientation: landscape) and (min-width: 900px), (orientation: landscape) and (max-height: 520px)');
 
 export function el(tag, props = {}, ...kids) {
   const node = document.createElement(tag);
@@ -72,7 +72,7 @@ export async function prepare(doc, small = false) {
   await Promise.all([small || loadProps(doc), ...list.filter(Boolean).map(loadImage), ...fonts.map(([id, t]) => document.fonts.load(fontCss(id, 40), t).catch(() => {}))]);
 }
 
-export const newCut = (shot = null, flip = false) => ({
+const newCut = (shot = null, flip = false) => ({
   shot, flip, zoom: 1, x: 0, y: 0, bg: '', level: 'natural', beauty: defaultBeauty(), color: defaultColor(),
   props: { head: null, eyes: null, nose: null, mouth: null }, mix: false,
 });
@@ -88,8 +88,8 @@ export function beautyEngine() { return engine ??= createBeauty(); }
 // 소품은 뒤쪽(작은) 얼굴부터 씌우고, 앞에 있는 큰 얼굴은 가리지 않게 그 얼굴 자리를 도려내고 그린다.
 const OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
 // 컷에서 고른 소품과, 네 컷을 그리는 데 필요한 소품 그림 받기
-export const worn = cut => Object.values(cut.props).filter(Boolean);
-export const loadProps = doc => preloadProps(doc.cuts.some(c => c.mix) ? PROPS.map(p => p.id) : doc.cuts.flatMap(worn));
+const worn = cut => Object.values(cut.props).filter(Boolean);
+const loadProps = doc => preloadProps(doc.cuts.some(c => c.mix) ? PROPS.map(p => p.id) : doc.cuts.flatMap(worn));
 const HEADS = PROPS.filter(p => p.slot === 'head').map(p => p.id);
 export function wearProps(ctx, w, h, faces, cut) {
   const ids = worn(cut), rest = ids.filter(id => !HEADS.includes(id));
@@ -329,22 +329,22 @@ export async function movingPaper(doc, shots, W, onStep) {
   const L = LAYOUTS[doc.layout], H = Math.round(W * L.h / L.w), HOLD = 4, SIDE = 480;
   const eye = await findFaces().catch(() => null);   // 얼굴 인식을 못 쓰면 색감만 입힌다
   const placed = doc.cuts.map((c, i) => c.bg && shots[i].person && shots[i]).filter(Boolean), cutOut = placed.length && await loadCutter().catch(() => null);
-  const all = [...new Set(shots)], total = all.reduce((n, s) => n + (s.clip?.length ?? 0), 0), scenes = new Map();
+  const total = [...new Set(shots)].reduce((n, s) => n + (s.clip?.length ?? 0), 0), as = (shot, cut) => ({ ...cut, img: renderCut(shot, cut, SIDE) }), reels = [];
   let seen = 0;
-  for (const s of all) {
-    const list = [];
+  // 장면을 하나씩 풀어 꾸미고 바로 놓는다. 쉰 장면을 한꺼번에 쥐고 있으면 아이폰에서 탭이 다시 열릴 수 있다.
+  for (const s of new Set(shots)) {
+    const mine = [0, 1, 2, 3].filter(i => shots[i] === s);
+    for (const i of mine) reels[i] = { still: as(s, doc.cuts[i]), reel: [] };
     for (const blob of s.clip ?? []) {
-      try { const canvas = await blobToCanvas(blob, SIDE); list.push({ canvas, faces: eye ? await eye.still(canvas) : [], person: placed.includes(s) && cutOut?.(canvas) || s.person }); } catch { /* 못 읽은 장면은 건너뛴다 */ }
+      let canvas, person;
+      try {
+        canvas = await blobToCanvas(blob, SIDE); person = placed.includes(s) && cutOut?.(canvas);
+        const f = { canvas, faces: eye ? await eye.still(canvas) : [], person: person || s.person };
+        mine.map(i => as(f, doc.cuts[i])).forEach((c, k) => reels[mine[k]].reel.push(c));
+      } catch { /* 못 읽은 장면은 건너뛴다 */ } finally { for (const c of [canvas, person]) if (c) c.width = 0; }
       onStep(++seen / total); await breathe();
     }
-    scenes.set(s, list);
   }
-  const reels = [];
-  for (let i = 0; i < 4; i++) {
-    const cut = doc.cuts[i], as = shot => ({ ...cut, img: renderCut(shot, cut, SIDE) });
-    reels.push({ still: as(shots[i]), reel: scenes.get(shots[i]).map(as) }); await breathe();
-  }
-  for (const [s, list] of scenes) for (const f of list) { f.canvas.width = 0; if (f.person && f.person !== s.person) f.person.width = 0; }
   const count = Math.max(...reels.map(r => r.reel.length)), ink = strokeLayer(W, H, doc.strokes);
   return {
     width: W, height: H, count: count + HOLD, delay: 125,

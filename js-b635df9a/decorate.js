@@ -15,12 +15,13 @@ const INKS = [['#FFFFFF', '눈색'], ['#A3182F', '크랜베리'], ['#1F4B3F', '�
 const NIBS = [[.008, '가는', 8], [.016, '중간', 14], [.032, '굵은', 22]];
 const LEVELS = [['natural', '자연스럽게'], ['strong', '또렷하게'], ['off', '끄기']];
 const levelValues = id => Object.fromEntries(Object.entries(defaultBeauty()).map(([k, v]) => [k, id === 'strong' ? Math.min(100, Math.round(v * 1.8)) : v]));
+const ZOOMS = [1, 1.5, 2, 3, 4];   // 화면 확대 단추가 멈추는 배율
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const round = v => Math.round(v * 1e4) / 1e4;
 
 export function createEditor({ $, toast, shapeOf }) {
   const stage = $('deco-stage'), paper = $('paper'), canvas = $('deco-view'), ctx = canvas.getContext('2d'), body = $('tabbody');
-  let doc, shots = [], tab = 'frame', cut = null, open = false, sel = null, dragging = false, raw = false;   // cut: 고른 컷, null이면 전체
+  let doc, shots = [], tab = 'frame', cut = null, open = false, sel = null, dragging = false, raw = false, zoom = 1, gliding = false;   // cut: 고른 컷, null이면 전체. gliding: 화면을 밀거나 확대하는 중
   let hist = [], cache = [], base = null, ink = null, raf = 0, stale = true, inkStale = true, looking = Promise.resolve(), cutting = looking, session = 0;
   let view = { x: 0, y: 0, w: 1, h: 1 }, full = { x: 0, y: 0, w: 1, h: 1 };   // 네컷에서 보이는 부분(0~1), 네컷 한 장이 #paper 안에서 차지하는 자리(화면 px)
   let faceState = 'wait';
@@ -63,17 +64,31 @@ export function createEditor({ $, toast, shapeOf }) {
   function layout() {
     if (!open) return;
     const { w: W, h: H, cuts } = L(), c = cuts[cut], rim = c && Math.min(c.w * .04, 34);   // 옆 컷이 보이지 않을 만큼만 둘레를 남긴다
-    view = c ? { x: (c.x - rim) / W, y: (c.y - rim) / H, w: (c.w + rim * 2) / W, h: (c.h + rim * 2) / H } : { x: 0, y: 0, w: 1, h: 1 };
-    const bw = view.w * W, bh = view.h * H, room = wide.matches ? [80, 32] : [24, 18];
-    const w = Math.max(60, bw * Math.min((stage.clientWidth - room[0]) / bw, (stage.clientHeight - room[1]) / bh)), h = w * bh / bw;
-    full = { x: -view.x * w / view.w, y: -view.y * h / view.h, w: w / view.w, h: h / view.h };
+    const all = c ? { x: (c.x - rim) / W, y: (c.y - rim) / H, w: (c.w + rim * 2) / W, h: (c.h + rim * 2) / H } : { x: 0, y: 0, w: 1, h: 1 };   // 100%에서 보이는 부분
+    const [mx, my] = wide.matches ? [80, 32] : [24, 18], sw = Math.max(60, stage.clientWidth - mx), sh = Math.max(60, stage.clientHeight - my);
+    const k = zoom * Math.min(sw / all.w / W, sh / all.h / H), w = Math.min(sw, all.w * W * k), h = Math.min(sh, all.h * H * k);   // 무대를 채울 때까지 커지고, 그 뒤로는 보이는 부분만 줄어든다
+    view = { w: w / W / k, h: h / H / k, x: view.x, y: view.y };
+    view.x = clamp(view.x, all.x, all.x + all.w - view.w); view.y = clamp(view.y, all.y, all.y + all.h - view.h);
+    full = { w: W * k, h: H * k, x: -view.x * W * k, y: -view.y * H * k };
     paper.style.width = w + 'px'; paper.style.height = h + 'px';
-    const cw = Math.round(Math.min(1400, w * Math.min(devicePixelRatio, 2))), ch = Math.round(cw * bh / bw);
+    const cw = Math.round(Math.min(1400, w * Math.min(devicePixelRatio, 2))), ch = Math.round(cw * h / w);
     if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
-    paper.classList.toggle('touch', moving()); paper.classList.toggle('pen', tab === 'draw'); paper.classList.toggle('edit', onStickers()); paper.classList.toggle('enter', cut == null && !placing());
+    paper.classList.toggle('touch', moving() || zoom > 1); paper.classList.toggle('pen', tab === 'draw'); paper.classList.toggle('edit', onStickers()); paper.classList.toggle('enter', cut == null && !placing());
     $('cuts').querySelectorAll('input').forEach((r, i) => { r.checked = i === (cut == null ? 0 : cut + 1); });
+    $('zoom-fit').textContent = Math.round(zoom * 100) + '%'; $('zoom-out').disabled = zoom <= 1; $('zoom-in').disabled = zoom >= 4;
     marks(); inkStale = true; redraw();
   }
+  function pan(x, y) { view.x += x; view.y += y; layout(); }
+  // 화면의 (x, y)에 보이던 곳이 그 자리에 그대로 있게 확대한다
+  function zoomTo(to, x, y) {
+    const a = at({ x, y }), u = a.x / full.w, v = a.y / full.h;
+    zoom = clamp(to, 1, 4); layout();
+    const b = at({ x, y }); pan(u - b.x / full.w, v - b.y / full.h);
+  }
+  function step(to) { const r = stage.getBoundingClientRect(); zoomTo(to, r.left + r.width / 2, r.top + r.height / 2); }
+  $('zoom-in').onclick = () => step(ZOOMS.find(z => z > zoom + .01) ?? 4);
+  $('zoom-out').onclick = () => step(ZOOMS.findLast(z => z < zoom - .01) ?? 1);
+  $('zoom-fit').onclick = () => step(1);
   // 네컷 한 장이 캔버스에서 차지하는 자리
   const spot = () => { const k = canvas.width / full.w / view.w; return { x: full.x * k, y: full.y * k, w: full.w * k, h: full.h * k }; };
   function cutRow() {
@@ -81,25 +96,22 @@ export function createEditor({ $, toast, shapeOf }) {
     $('cuts').replaceChildren(seg('꾸밀 컷', [[null, el('span', { className: 'whole' }, shapeOf(L()), '전체'), '전체'], ...ALL.map(i => [i, face(i), `${i + 1}번 컷`])], cut, enter));
   }
   function enter(i) {
-    cut = i; raw = false; sel = null;
+    cut = i; raw = false; sel = null; zoom = 1;
     if (i != null && tab === 'frame') return choose('bg');
     layout(); panel();
   }
-  canvas.onclick = e => {
-    if (!open || cut != null || placing()) return;
-    const p = at(e), x = p.x / full.w * L().w, y = p.y / full.h * L().h, i = L().cuts.findIndex(c => x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h);
-    if (i >= 0) enter(i);
-  };
   new ResizeObserver(layout).observe(stage);
 
   function redraw() { stale = true; tick(); }
   function tick() { if (open && !raf) raf = requestAnimationFrame(() => { raf = 0; paint(); }); }
+  const shown = c => c.x / L().w < view.x + view.w && (c.x + c.w) / L().w > view.x && c.y / L().h < view.y + view.h && (c.y + c.h) / L().h > view.y;
   function photo(i) {
     const s = shots[i], c = doc.cuts[i];
-    if (!s?.canvas || cut != null && cut !== i) return null;   // 안 보이는 컷은 다시 만들지 않는다
-    const side = cut != null ? (dragging ? 900 : 1280) : dragging ? 480 : 800;
-    const key = JSON.stringify([s.id, s.rev, !!s.faces, !!s.person, side, raw, c.bg, c.level === 'off' ? 0 : c.beauty, c.color, c.props, c.mix, loaded]);
-    if (cache[i]?.key !== key) cache[i] = { key, img: renderCut(s, c, side, raw, cache[i]?.img) };
+    if (!s?.canvas || !shown(L().cuts[i])) return null;   // 안 보이는 컷은 다시 만들지 않는다
+    const side = cut != null || zoom >= 2 ? (dragging ? 900 : 1280) : dragging ? 480 : 800;
+    const key = JSON.stringify([s.id, s.rev, !!s.faces, !!s.person, raw, c.bg, c.level === 'off' ? 0 : c.beauty, c.color, c.props, c.mix, loaded]);
+    // 화면을 움직이는 동안에는 크기만 다른 것을 새로 만들지 않는다
+    if (cache[i]?.key !== key || cache[i].side !== side && !gliding) cache[i] = { key, side, img: renderCut(s, c, side, raw, cache[i]?.img) };
     return { ...c, img: cache[i].img };
   }
   function paint() {
@@ -158,11 +170,11 @@ export function createEditor({ $, toast, shapeOf }) {
   }
   function noteText() {
     const who = cut == null ? ALL : [cut], none = (list, why) => list.length ? (cut == null ? `${list.map(i => i + 1).join(', ')}번 컷에서는 ` : '이 컷에서는 ') + why : '';
+    if (!beautyEngine().ok) return '이 브라우저에서는 배경, 얼굴 보정, 색감, 소품을 쓸 수 없어요. 프레임과 스티커는 그대로 쓸 수 있어요.';
     if (tab === 'bg') {
       const set = who.filter(i => doc.cuts[i].bg);
       return set.some(i => shots[i].person === undefined) ? '사람을 오려내는 중이에요.' : none(set.filter(i => !shots[i].person), '사람을 찾지 못해 배경을 바꿀 수 없어요.');
     }
-    if (!beautyEngine().ok) return '이 브라우저에서는 얼굴 보정과 색감, 소품을 쓸 수 없어요. 프레임과 스티커는 그대로 쓸 수 있어요.';
     if (faceState === 'fail') return '얼굴 인식을 불러오지 못했어요. 색감은 쓸 수 있어요.';
     if (who.some(i => !shots[i].faces)) return '얼굴을 찾고 있어요.';
     return none(who.filter(i => !shots[i].faces.length), tab === 'props' ? '얼굴을 찾지 못해 소품을 씌울 수 없어요.' : '얼굴을 찾지 못했어요. 색감은 쓸 수 있어요.');
@@ -212,15 +224,16 @@ export function createEditor({ $, toast, shapeOf }) {
         prepare(mini, true).then(() => drawPaper(c.getContext('2d'), c.width, mini, i => shots[i]?.canvas && { ...doc.cuts[i], img: shots[i].canvas }, true));
         return b;
       }));
-      return [seg('모양', Object.entries(LAYOUTS).map(([id, l]) => [id, shapeOf(l), l.name]), doc.layout, id => { change(() => { doc.layout = id; aimCuts(doc, shots); }); cutRow(); layout(); panel(); }, 'shapes'), box];
+      return [seg('모양', Object.entries(LAYOUTS).map(([id, l]) => [id, shapeOf(l), l.name]), doc.layout, id => { change(() => { doc.layout = id; aimCuts(doc, shots); }); zoom = 1; cutRow(); layout(); panel(); }, 'shapes'), box];
     },
     bg() {
+      if (!beautyEngine().ok) return [noteLine()];   // 사람 오려내기도 WebGL이 있어야 돌아간다
       const box = el('div', { className: 'tiles scenes' }, ...SCENES.map(s => {
         let face = s.thumb && pic(s.thumb);
         if (s.color) { face = el('i', { className: 'plain' }); face.style.background = s.color; }
         if (!face) {
-          const n = s.id ? 16 : 150, img = shots[cut ?? 0].canvas;   // 작게 줄였다가 늘려 보여 주면 흐려진다
-          face = canvasOf(n, n); if (img) drawPhoto(face.getContext('2d'), { x: 0, y: 0, w: n, h: n }, img, { flip: now().flip });
+          const n = s.id ? 16 : 160, img = shots[cut ?? 0].canvas;   // 작게 줄였다가 늘려 보여 주면 흐려진다
+          face = canvasOf(n, n * .75); if (img) drawPhoto(face.getContext('2d'), { x: 0, y: 0, w: n, h: n * .75 }, img, { flip: now().flip });
         }
         const b = opt([face, el('span', {}, s.name)], now().bg === s.id, () => { press(box, b); change(() => each(c => { c.bg = s.id; })); dress(); cutPeople(); note(); });
         return b;
@@ -248,8 +261,8 @@ export function createEditor({ $, toast, shapeOf }) {
       const can = beautyEngine().ok;   // 쓸 수 없는 조작은 보여 주지 않는다
       return [
         noteLine(), ...(can ? [el('div', { className: 'line between' }, levels, hold), el('div', { className: 'sliders' }, ...values)] : []),
-        cut != null && group('사진 위치', el('p', { className: 'hint' }, '확대한 뒤 사진을 끌거나 두 손가락으로 맞춰요.'),
-          el('div', { className: 'sliders' }, slider('확대', 1, 3, () => now().zoom, v => { now().zoom = v; }, .01, v => v.toFixed(1) + '배'),
+        cut != null && group('사진 위치', el('p', { className: 'hint' }, '사진 크기를 키운 뒤 끌어서 맞춰요.'),
+          el('div', { className: 'sliders' }, slider('사진 크기', 1, 3, () => now().zoom, v => { now().zoom = v; }, .01, v => v.toFixed(1) + '배'),
             slider('좌우 위치', -100, 100, () => Math.round(now().x * 100), v => { now().x = v / 100; }), slider('위아래 위치', -100, 100, () => Math.round(now().y * 100), v => { now().y = v / 100; }),
             toggle('좌우반전', now().flip, v => { now().flip = v; cutRow(); }))),
       ];
@@ -271,17 +284,18 @@ export function createEditor({ $, toast, shapeOf }) {
     props() {
       if (!beautyEngine().ok) return [noteLine()];
       const rows = SLOTS.map(([slot, name]) => {
-        const box = el('div', { className: 'tiles' }, ...PROPS.filter(p => p.slot === slot).map(p => {
-          const b = opt([pic(p.src), el('span', {}, p.name)], now().props[slot] === p.id, () => {
-            const on = now().props[slot] === p.id ? null : p.id;
-            press(box, on && b); change(() => each(c => { c.props[slot] = on; if (slot === 'head' && on) c.mix = false; })); dress();
+        const box = el('div', { className: 'tiles' }, ...[null, ...PROPS.filter(p => p.slot === slot)].map(p => {
+          const on = () => now().props[slot] === (p?.id ?? null) && !(slot === 'head' && now().mix);
+          const b = opt(p ? [pic(p.src), el('span', {}, p.name)] : el('span', {}, '없음'), on(), () => {
+            const id = p && !on() ? p.id : null;   // 쓰던 것을 다시 누르면 빠진다
+            press(box, id ? b : box.firstChild); change(() => each(c => { c.props[slot] = id; if (slot === 'head') c.mix = false; })); dress();
             mix.setAttribute('aria-pressed', String(now().mix));
-          });
+          }, p ? undefined : name + ' 소품 없음');
           return b;
         }));
         return group(name, box);
       });
-      const mix = toggle('사람마다 다르게', now().mix, v => { each(c => { c.mix = v; if (v) c.props.head = null; }); if (v) press(rows[0].querySelector('.tiles'), null); dress(); });
+      const mix = toggle('사람마다 다르게', now().mix, v => { each(c => { c.mix = v; if (v) c.props.head = null; }); const heads = rows[0].querySelector('.tiles'); press(heads, v ? null : heads.firstChild); dress(); });
       return [noteLine(), rows[0], mix, ...rows.slice(1)];
     },
     stickers() {
@@ -331,7 +345,7 @@ export function createEditor({ $, toast, shapeOf }) {
   }
   function panel() {
     const top = body.scrollTop, kids = PANELS[tab]().filter(Boolean), keys = PER_CUT[tab];
-    if (keys && (tab === 'bg' || beautyEngine().ok)) {
+    if (keys && beautyEngine().ok) {
       if (cut == null) kids.unshift(el('p', { className: 'hint' }, '네 컷에 똑같이 들어가요.'));
       else kids.push(el('button', { type: 'button', className: 'btn', onclick() {
         change(() => doc.cuts.forEach(c => { for (const k of keys) c[k] = structuredClone(now()[k]); })); cutPeople();
@@ -349,7 +363,7 @@ export function createEditor({ $, toast, shapeOf }) {
     choose(TABS[i][0]); tabButtons[i].focus();
   };
   function choose(id) {
-    tab = id; raw = false; if (id === 'frame') cut = null; if (!onStickers()) sel = null;
+    tab = id; raw = false; if (id === 'frame' && cut != null) { cut = null; zoom = 1; } if (!onStickers()) sel = null;
     tabButtons.forEach((b, i) => { const on = TABS[i][0] === id; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; });
     body.setAttribute('aria-labelledby', 'tab-' + id); body.scrollTop = 0;
     layout(); panel(); body.scrollTop = 0;
@@ -359,10 +373,11 @@ export function createEditor({ $, toast, shapeOf }) {
   const picked = () => doc.stickers.find(s => s.id === sel);
   function unstick(s) { doc.stickers = doc.stickers.filter(x => x !== s); sel = null; }
   async function stick(s) {
+    const mine = session;
     if (s.src && !await loadImage(s.src)) return toast('이 스티커를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.');
-    if (!open) return;
+    if (mine !== session) return;   // 그림을 받는 사이 화면을 떠났다
     // 보이는 곳의 아홉 자리 가운데 다른 스티커에서 가장 먼 곳에 붙인다. 얼굴이 많은 가운데는 나중이다. 크기도 보이는 폭에 맞춘다.
-    const spots = [.77, .23, .5].flatMap(y => [.77, .23, .5].map(x => ({ x: view.x + view.w * x, y: view.y + view.h * y })));
+    const spots = [.77, .23, .5].flatMap(y => [.23, .77, .5].map(x => ({ x: view.x + view.w * x, y: view.y + view.h * y })));
     const room = a => Math.min(...doc.stickers.map(b => Math.hypot((a.x - b.x) * full.w, (a.y - b.y) * full.h)));
     const one = { id: Math.max(0, ...doc.stickers.map(x => x.id)) + 1, ...spots.reduce((a, b) => room(b) > room(a) ? b : a), rot: 0, flip: false, ...s, size: s.size * view.w };
     sel = one.id; doc.stickers.push(one);
@@ -391,7 +406,7 @@ export function createEditor({ $, toast, shapeOf }) {
   const boxes = new Map(), grip = el('div', { className: 'grip', role: 'presentation' }, icon('turn'));
   let corner = [1, 1];   // 손잡이를 둔 모서리
   function marks() {
-    const { w: W, h: H } = full, pw = W * view.w, ph = H * view.h, on = onStickers();
+    const { w: W, h: H } = full, pw = W * view.w, ph = H * view.h, on = onStickers(), z0 = $('zoom').getBoundingClientRect(), p0 = paper.getBoundingClientRect();
     for (const [id, b] of boxes) if (!on || !doc.stickers.some(s => s.id === id)) { b.remove(); boxes.delete(id); }
     if (!on) return grip.remove();
     doc.stickers.forEach(s => {
@@ -409,7 +424,7 @@ export function createEditor({ $, toast, shapeOf }) {
       if (s.id === sel) {
         // 스티커를 덮지 않게 모서리 바깥에 두고, 종이 밖으로 나가면 다른 모서리로 옮긴다. 돌리는 동안에는 옮기지 않는다.
         const cos = Math.cos(s.rot), sin = Math.sin(s.rot), spot = ([a, b]) => { const x = a * (w / 2 + 14), y = b * (h / 2 + 14); return [sx + x * cos - y * sin, sy + x * sin + y * cos]; };
-        const inside = c => { const [x, y] = spot(c); return x >= 16 && x <= pw - 16 && y >= 16 && y <= ph - 16; };
+        const inside = c => { const [x, y] = spot(c); return x >= 16 && x <= pw - 16 && y >= 16 && y <= ph - 16 && !(x > z0.left - p0.left - 16 && y > z0.top - p0.top - 16); };   // 확대 단추 밑도 피한다
         if (!grab?.turn) corner = [[1, 1], [-1, 1], [1, -1], [-1, -1]].find(inside) ?? [1, 1];
         const [x, y] = spot(corner); grip.style.left = clamp(x, 16, pw - 16) + 'px'; grip.style.top = clamp(y, 16, ph - 16) + 'px';
         paper.append(grip);
@@ -432,9 +447,9 @@ export function createEditor({ $, toast, shapeOf }) {
     e.preventDefault(); commit(); marks(); redraw();
   }
 
-  /* ---- 손짓: 스티커, 컷 위치, 그리기 ---- */
-  const finger = new Map(); let grab = null;
-  const at = e => { const r = paper.getBoundingClientRect(); return { x: e.clientX - r.left - full.x, y: e.clientY - r.top - full.y }; };   // 네컷 왼쪽 위에서 잰 자리
+  /* ---- 손짓: 스티커, 사진 위치, 그리기, 화면 확대와 이동 ---- */
+  const finger = new Map(); let grab = null;   // grab은 stroke(그리기), item(스티커), photo(사진 위치), pan(화면) 가운데 하나를 갖는다
+  const at = p => { const r = paper.getBoundingClientRect(); return { x: p.x - r.left - full.x, y: p.y - r.top - full.y }; };   // 화면 자리를 네컷 왼쪽 위에서 잰 자리로
   const span = () => { const [a, b] = [...finger.values()]; return { d: Math.hypot(b.x - a.x, b.y - a.y) || 1, a: Math.atan2(b.y - a.y, b.x - a.x), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
   // p에서 반지름 r 안에 그림이 있는 맨 위 스티커. 상자가 아니라 그려진 화소로 골라야 투명한 구석이 아래 것을 가로채지 않는다.
   const lens = canvasOf(21, 21).getContext('2d', { willReadFrequently: true });
@@ -447,38 +462,44 @@ export function createEditor({ $, toast, shapeOf }) {
     })?.id;
   }
   function hold() {   // 손가락 수가 바뀔 때마다 기준을 다시 잡아 튀지 않게 한다
-    const t = moving() ? doc.cuts[cut] : picked();
-    if (!t) { grab = null; return; }
-    const one = [...finger.values()][0];
-    grab = { ...grab, t: { ...t }, p: finger.size > 1 ? span() : { ...one } };
+    grab.p = finger.size > 1 ? span() : [...finger.values()][0]; grab.d = grab.p.d; grab.zoom = zoom;
+    if (grab.item || grab.photo) grab.t = { ...(grab.photo ? doc.cuts[cut] : picked()) };
   }
-  paper.onpointerdown = e => {
-    if (e.button || !open) return;
+  stage.onpointerdown = e => {
+    if (e.button || !open || e.target.closest('.zoom')) return;
     if (e.isPrimary) finger.clear();   // 떼는 신호를 놓친 손가락이 남아 있으면 두 손가락으로 잘못 안다
-    const p = at(e), box = e.target.closest('.stk'), handle = e.target.closest('.grip');
-    if (tab === 'draw') {
-      finger.set(e.pointerId, p); paper.setPointerCapture(e.pointerId);
-      if (finger.size > 1) { grab = null; inkStale = true; return tick(); }   // 두 손가락이면 그리려던 것이 아니다
-      done = strokeLayer(canvas.width, canvas.height, doc.strokes, done, spot());   // 그리는 동안에는 이 밑그림 위에 지금 획만 얹는다
-      grab = { stroke: { pen: pen.kind, color: pen.color, w: pen.w * view.w, pts: dot(p) } };
-      return;
-    }
-    if (moving()) { finger.set(e.pointerId, p); paper.setPointerCapture(e.pointerId); grab = {}; hold(); return; }
-    if (!onStickers()) return;
-    if (!box && !handle && !finger.size) { select(null); return; }
-    let turn = false;
-    if (!finger.size) {
-      const seen = seenAt(p, 0), g = handle?.getBoundingClientRect();
-      turn = !!g && (seen == null || Math.hypot(e.clientX - g.left - g.width / 2, e.clientY - g.top - g.height / 2) <= 15);   // 보이는 동그라미 안이거나, 둘레에 다른 그림이 없을 때
-      if (!turn) select(seen ?? seenAt(p, e.pointerType === 'mouse' ? 3 : 10) ?? (document.elementsFromPoint(e.clientX, e.clientY).includes(boxes.get(sel)) ? sel : box.sid));
-    }
-    finger.set(e.pointerId, p); paper.setPointerCapture(e.pointerId);
-    grab = { turn }; hold();
+    finger.set(e.pointerId, { x: e.clientX, y: e.clientY }); stage.setPointerCapture(e.pointerId);
+    if (finger.size > 1) {   // 스티커를 잡고 있지 않으면 두 손가락은 언제나 화면 확대와 이동이다
+      if (grab?.stroke) { inkStale = true; tick(); }
+      if (!grab?.item) { grab = { pan: true, far: true }; dragging = false; }
+    } else grab = paper.contains(e.target) && start(e) || { pan: true };
+    stage.classList.toggle('busy', !grab.pan);
+    hold();
   };
+  function start(e) {
+    const p = at(e);
+    if (tab === 'draw') {
+      done = strokeLayer(canvas.width, canvas.height, doc.strokes, done, spot());   // 그리는 동안에는 이 밑그림 위에 지금 획만 얹는다
+      return { stroke: { pen: pen.kind, color: pen.color, w: pen.w * view.w, pts: dot(p) } };
+    }
+    if (moving()) return zoom === 1 && { photo: true };
+    const box = e.target.closest('.stk'), handle = e.target.closest('.grip');
+    if (!box && !handle) return;
+    const seen = seenAt(p, 0), g = handle?.getBoundingClientRect();
+    const turn = !!g && (seen == null || Math.hypot(e.clientX - g.left - g.width / 2, e.clientY - g.top - g.height / 2) <= 15);   // 보이는 동그라미 안이거나, 둘레에 다른 그림이 없을 때
+    if (!turn) select(seen ?? seenAt(p, e.pointerType === 'mouse' ? 3 : 10) ?? (document.elementsFromPoint(e.clientX, e.clientY).includes(boxes.get(sel)) ? sel : box.sid));
+    return { item: true, turn };
+  }
+  function tap(e) {   // 끌지 않고 누르기만 했을 때
+    if (onStickers()) return select(null);
+    if (cut != null || tab === 'draw' || !paper.contains(document.elementFromPoint(e.clientX, e.clientY))) return;
+    const p = at(e), x = p.x / full.w * L().w, y = p.y / full.h * L().h, i = L().cuts.findIndex(c => x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h);
+    if (i >= 0) enter(i);
+  }
   // 누른 상자가 아니라 고른 스티커에 초점을 주어 화살표가 그것을 옮기게 한다
-  paper.onmousedown = e => { if (onStickers() && picked()) { e.preventDefault(); boxes.get(sel).focus({ preventScroll: true }); } };
+  paper.onmousedown = e => { if (grab?.item) { e.preventDefault(); boxes.get(sel).focus({ preventScroll: true }); } };
   const dot = p => [round(p.x / full.w), round(p.y / full.h)];
-  paper.onpointermove = e => {
+  stage.onpointermove = e => {
     if (!finger.has(e.pointerId) || !grab) return;
     if (grab.stroke) {
       const s = grab.stroke;
@@ -487,53 +508,64 @@ export function createEditor({ $, toast, shapeOf }) {
       g.drawImage(done, 0, 0); g.save(); g.translate(o.x, o.y); drawStroke(g, o.w, o.h, s); g.restore();
       return tick();
     }
-    finger.set(e.pointerId, at(e));
-    const t0 = grab.t, { w: W, h: H } = full; if (!t0) return;
-    const two = finger.size > 1, now = two ? span() : finger.get(e.pointerId), dx = now.x - grab.p.x, dy = now.y - grab.p.y;
+    finger.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const two = finger.size > 1, now = two ? span() : finger.get(e.pointerId), was = grab.p, t0 = grab.t, { w: W, h: H } = full, dx = now.x - was.x, dy = now.y - was.y;
+    if (grab.pan) {
+      if (!grab.far && Math.hypot(dx, dy) < 6) return;
+      grab.far = gliding = true; grab.p = now;
+      pan(-dx / W, -dy / H); if (two) zoomTo(grab.zoom * now.d / grab.d, now.x, now.y);
+      return;
+    }
     dragging = true;
-    if (moving()) {
-      const c = doc.cuts[cut], src = shots[cut].canvas, k0 = W / L().w, box = { w: L().cuts[cut].w * k0, h: L().cuts[cut].h * k0 }; if (!src) return;
-      if (two) c.zoom = clamp(t0.zoom * now.d / grab.p.d, 1, 3);
-      const s0 = slack(src, box, t0.zoom), s1 = slack(src, box, c.zoom), k = c.zoom / t0.zoom;
-      if (s1.x) c.x = clamp((t0.x * s0.x * k + dx) / s1.x, -1, 1);
-      if (s1.y) c.y = clamp((t0.y * s0.y * k + dy) / s1.y, -1, 1);
+    if (grab.photo) {
+      const c = doc.cuts[cut], src = shots[cut].canvas, k = W / L().w; if (!src) return;
+      const s = slack(src, { w: L().cuts[cut].w * k, h: L().cuts[cut].h * k }, c.zoom);
+      if (s.x) c.x = clamp(t0.x + dx / s.x, -1, 1);
+      if (s.y) c.y = clamp(t0.y + dy / s.y, -1, 1);
       return tick();
     }
     const s = picked(); if (!s) return;
     if (grab.turn && !two) {
-      const cx = t0.x * W, cy = t0.y * H;
-      s.size = clamp(t0.size * Math.hypot(now.x - cx, now.y - cy) / Math.hypot(grab.p.x - cx, grab.p.y - cy), .01, 1.5);
-      s.rot = t0.rot + Math.atan2(now.y - cy, now.x - cx) - Math.atan2(grab.p.y - cy, grab.p.x - cx);
+      const a = at(was), b = at(now), cx = t0.x * W, cy = t0.y * H;
+      s.size = clamp(t0.size * Math.hypot(b.x - cx, b.y - cy) / Math.hypot(a.x - cx, a.y - cy), .01, 1.5);
+      s.rot = t0.rot + Math.atan2(b.y - cy, b.x - cx) - Math.atan2(a.y - cy, a.x - cx);
       const near = Math.round(s.rot / (Math.PI / 2)) * Math.PI / 2; if (Math.abs(s.rot - near) < .06) s.rot = near;
     } else {
       put(s, t0.x + dx / W, t0.y + dy / H);
-      if (two) { s.size = clamp(t0.size * now.d / grab.p.d, .01, 1.5); s.rot = t0.rot + now.a - grab.p.a; }
+      if (two) { s.size = clamp(t0.size * now.d / was.d, .01, 1.5); s.rot = t0.rot + now.a - was.a; }
     }
     marks(); tick();
   };
   let done = null;
-  paper.onpointerup = paper.onpointercancel = e => {
+  stage.onpointerup = stage.onpointercancel = e => {
     if (!finger.delete(e.pointerId)) return;
-    dragging = false;
-    if (grab?.stroke) {
-      if (e.type === 'pointerup' && (grab.stroke.pen !== 'erase' || doc.strokes.length)) doc.strokes = [...doc.strokes, grab.stroke];
-      grab = null; inkStale = true; commit(); return tick();
-    }
     if (finger.size) return hold();
-    grab = null; commit(); redraw();
-    if (moving()) resync();
+    const { stroke, photo, pan, far } = grab, up = e.type === 'pointerup';
+    grab = null; dragging = false; stage.classList.remove('busy');
+    if (stroke) { if (up && (stroke.pen !== 'erase' || doc.strokes.length)) doc.strokes = [...doc.strokes, stroke]; inkStale = true; }
+    commit(); settle();
+    if (photo) resync();
+    if (pan && !far && up) tap(e);
   };
-  canvas.addEventListener('wheel', e => {
-    if (!open || !moving()) return;
-    e.preventDefault(); const c = doc.cuts[cut]; c.zoom = clamp(c.zoom * (e.deltaY < 0 ? 1.06 : 1 / 1.06), 1, 3); redraw();
-    clearTimeout(wheelEnd); wheelEnd = setTimeout(() => { if (!open) return; commit(); resync(); }, 250);
-  }, { passive: false });
-  let wheelEnd;
+  // 화면 움직이기가 끝나면 사진을 지금 배율에 맞는 크기로 만든다
+  function settle() { gliding = false; if (zoom < 1.02) zoom = 1; layout(); }
+  function wheel(e, to) {
+    e.preventDefault(); if (!open || finger.size) return;
+    gliding = true; zoomTo(to, e.clientX, e.clientY);
+    clearTimeout(resting); resting = setTimeout(settle, 200);
+  }
+  let resting, from;
+  // 터치패드로 벌리면 ctrl을 누른 휠로 온다. 한 번에 움직이는 양이 작아 더 크게 센다. 파이어폭스는 줄 수로 알려 준다.
+  stage.addEventListener('wheel', e => wheel(e, zoom * Math.exp(-clamp(e.deltaY * (e.deltaMode ? 33 : 1), -120, 120) * (e.ctrlKey ? .01 : .0015))), { passive: false });
+  // 맥 사파리는 터치패드 벌리기를 따로 알려 준다. 아이패드에서 손가락으로 벌리면 이것도 함께 오지만 위의 손짓이 이미 확대하므로 막기만 한다.
+  stage.addEventListener('gesturestart', e => { e.preventDefault(); from = finger.size ? 0 : zoom; });
+  stage.addEventListener('gesturechange', e => { if (from) wheel(e, from * e.scale); else e.preventDefault(); });
+  stage.addEventListener('gestureend', e => e.preventDefault());
 
   return {
     open(d, list) {
       if (doc !== d) { tab = 'frame'; cut = null; }
-      doc = d; shots = list; open = true; session++; sel = null; dragging = raw = false;
+      doc = d; shots = list; open = true; session++; sel = null; dragging = raw = gliding = false; zoom = 1;
       hist = [JSON.stringify(doc)]; $('undo').disabled = true;
       cutRow(); choose(tab); dress();
       looking = look().catch(e => { console.warn(e); toast('사진을 다시 읽지 못했어요. 뒤로 가서 다시 골라 주세요.'); });
