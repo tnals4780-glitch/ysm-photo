@@ -54,7 +54,7 @@ async function js(fn, ...args) {
 async function until(fn, ms, what, ...args) { const t = Date.now(); for (;;) { const v = await js(fn, ...args); if (v) return Date.now() - t; if (Date.now() - t > ms) throw Error('기다리다 멈춤: ' + what); await wait(250); } }
 let n = 0; const shot = async name => { try { fs.writeFileSync(path.join(out, `${String(++n).padStart(2, '0')}-${name}.png`), Buffer.from(await S('GET', '/screenshot'), 'base64')); } catch (e) { say('화면 저장 실패 ' + e.message.slice(0, 120)); } };
 const seen = sel => js(s => { const e = document.querySelector(s); return !!e && !e.closest('[hidden]') && e.getClientRects().length > 0; }, sel);
-let numb = false;   // iOS 드라이버는 손가락을 다음 누름 때에야 떼기도 한다. 그러면 늦은 click이 겹쳐 두 번 눌리므로, 한 번 그러면 그 뒤로는 스크립트로만 누른다
+let numb = !!process.env.NUMB;   // iOS 드라이버는 손가락을 다음 누름 때에야 떼기도 한다. 그러면 늦은 click이 겹쳐 두 번 눌리므로, 한 번 그러면 그 뒤로는 스크립트로만 누른다
 async function tap(sel) {   // 진짜 누르기. 안 되면 까닭을 남기고 스크립트로 누른다
   if (numb) { await js(s => document.querySelector(s).click(), sel); return wait(150); }
   const [[, id]] = Object.entries(await S('POST', '/element', { using: 'css selector', value: sel })), t = Date.now();
@@ -219,7 +219,7 @@ try {
   }
   await tap('#tab-stickers'); await label('#tabbody .opt', '눈사람'); await until(() => !!document.querySelector('.stk.on'), 8000, '스티커'); await wait(500);
   const box = () => js(() => { const r = document.querySelector('.stk.on').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }), a = await box(), b = { x: a.x + (await js(() => innerWidth / 2) > a.x ? 70 : -70), y: a.y - 50 };
-  await js(() => { ev.length = 0; ev0 = performance.now(); }); await drag(a, b); await wait(400); if (ios) say(sh(`xcrun simctl io ${device.udid} screenshot ${path.join(out, 'drag-device.png')}`).slice(0, 100)); const c = await box(); check(Math.hypot(c.x - b.x, c.y - b.y) < 6, `스티커가 손을 따라온다 (${Math.round(c.x - a.x)}, ${Math.round(c.y - a.y)}) ${Math.hypot(c.x - b.x, c.y - b.y) < 6 ? '' : await js(() => ev.join(' ') || '신호 없음')}`);
+  await js(() => { (window.ev ??= []).length = 0; window.ev0 = performance.now(); }); await drag(a, b); await wait(400); if (ios) say(sh(`xcrun simctl io ${device.udid} screenshot ${path.join(out, 'drag-device.png')}`).slice(0, 100)); const c = await box(); check(Math.hypot(c.x - b.x, c.y - b.y) < 6, `스티커가 손을 따라온다 (${Math.round(c.x - a.x)}, ${Math.round(c.y - a.y)}) ${Math.hypot(c.x - b.x, c.y - b.y) < 6 ? '' : await js(() => ev.join(' ') || '신호 없음')}`);
   await label('#tabbody .opt', '트리'); await wait(700); const a2 = await box(), b2 = { x: a2.x, y: a2.y - 60 }; await drag(a2, b2); await wait(400); const c2 = await box(); check(Math.hypot(c2.x - b2.x, c2.y - b2.y) < 6, '두 번째 스티커도 따라온다'); await shot('stickers');
   await tap('#tab-draw'); await wait(300); const mid = await js(() => { const r = document.getElementById('paper').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height * .2, w: r.width }; }), dry = await pixels(); await drag({ x: mid.x - mid.w * .25, y: mid.y }, { x: mid.x + mid.w * .25, y: mid.y + 30 }); await wait(400); check(diff(dry, await pixels()) > .05, '그림이 그려진다');
   if (await seen('#zoom-in')) {
