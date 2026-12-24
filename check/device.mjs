@@ -76,7 +76,7 @@ async function open() {
   });
   await until(() => typeof document.getElementById('go-shoot').onclick === 'function', 30000, '첫 화면');
 }
-const errors = async where => { const l = (await js(() => window.errs)).filter(e => !/INFO|XNNPACK|odml|OpenGL|Graph successfully|gl_context|landmark_projection|inference_feedback|Feedback manager|NORM_RECT|unsupported in/i.test(e)); check(!l.length, `${where}: 오류 없음 ${l.slice(0, 4).join(' | ').slice(0, 500)}`); };
+const errors = async where => { const l = (await js(() => window.errs)).filter(e => !/INFO|XNNPACK|odml|OpenGL|Graph successfully|gl_context|landmark_projection|inference_feedback|Feedback manager|NORM_RECT|unsupported in/i.test(e)); check(!l.length, `${where}: 오류 없음 ${l.slice(0, 4).join(' | ').slice(0, fox ? 6000 : 500)}`); };
 const photo = f => fs.readFileSync(path.join('check/photos', f + '.jpg')).toString('base64');
 const grab = async (sel, file) => { const b = await js(async s => { const r = await fetch(document.querySelector(s).src), b = new Uint8Array(await r.arrayBuffer()); let t = ''; for (let i = 0; i < b.length; i += 32768) t += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(t); }, sel), buf = Buffer.from(b, 'base64'); fs.writeFileSync(path.join(out, file), buf); return buf; };
 const jpeg = b => b[0] === 0xFF && b[1] === 0xD8 && b.at(-2) === 0xFF && b.at(-1) === 0xD9;
@@ -109,7 +109,14 @@ try {
   await S('POST', '/execute/sync', { script: 'window.onbeforeunload = null;', args: [] }); await open();
   await js((...l) => { const d = new DataTransfer(); l.forEach((b, i) => { const s = atob(b), u = new Uint8Array(s.length); for (let k = 0; k < s.length; k++) u[k] = s.charCodeAt(k); d.items.add(new File([u], `p${i}.jpg`, { type: 'image/jpeg' })); }); const f = document.getElementById('files'); f.files = d.files; f.dispatchEvent(new Event('change', { bubbles: true })); }, photo('group'), photo('front'), photo('glasses'), photo('front'));
   await until(() => !document.getElementById('pick').hidden && document.querySelectorAll('.shot').length === 4, 30000, '사진 불러오기'); await tap('#to-deco'); await wait(2500); await shot('deco');
-  const gl = await js(() => !!document.createElement('canvas').getContext('webgl2')); say('> 보정, WebGL2 ' + gl); await tap('#tab-beauty');
+  const gl = await js(() => !!document.createElement('canvas').getContext('webgl2')); say('> 보정, WebGL2 ' + gl);
+  if (fox) say('  얼굴 찾기 방식: ' + JSON.stringify(await js(async () => {
+    const base = new URL('vendor/mediapipe/', location.href).href, { FaceLandmarker, FilesetResolver } = await import(base + 'vision_bundle.mjs'), files = await FilesetResolver.forVisionTasks(base.slice(0, -1));
+    const model = new Uint8Array(await (await fetch(base + 'face_landmarker.task')).arrayBuffer()), i = document.querySelector('.shot img') || document.images[0], c = document.createElement('canvas'); c.width = 640; c.height = 480; c.getContext('2d').drawImage(i, 0, 0, 640, 480);
+    const o = {}; for (const kind of ['offscreen', 'page']) { try { const g = (kind === 'page' ? document.createElement('canvas') : new OffscreenCanvas(4, 4)).getContext('webgl2'); o['gl ' + kind] = g ? g.getSupportedExtensions().filter(e => /float/.test(e)).join(',') || 'float 없음' : 'null'; } catch (e) { o['gl ' + kind] = e.message; } }
+    for (const delegate of ['GPU', 'CPU']) for (const canvas of [0, 1]) { const t = performance.now(); try { const d = await FaceLandmarker.createFromOptions(files, { baseOptions: { modelAssetBuffer: model.slice(), delegate }, ...(canvas ? { canvas: document.createElement('canvas') } : {}), runningMode: 'IMAGE', numFaces: 6 }); o[delegate + (canvas ? ' 페이지 캔버스' : ' 기본')] = d.detect(c).faceLandmarks.length + '명 ' + Math.round(performance.now() - t) + 'ms'; } catch (e) { o[delegate + (canvas ? ' 페이지 캔버스' : ' 기본')] = String(e.message ?? e).slice(0, 700); } }
+    return o;
+  }).catch(e => e.message), null, 1)); await tap('#tab-beauty');
   if (gl) {
     const face = await until(() => document.querySelector('.facenote')?.hidden, 100000, '얼굴 찾기'); check(true, `얼굴을 찾았다 (${(face / 1000).toFixed(1)}초)`);
     await label('.seg label', '끄기'); await wait(900); const off = await pixels(); await label('.seg label', '또렷하게'); await wait(900); const on = await pixels(); check(diff(off, on) > .2, `보정이 들어간다 (${diff(off, on).toFixed(2)})`);
