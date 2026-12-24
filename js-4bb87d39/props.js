@@ -24,6 +24,7 @@ export async function preloadProps(ids=PROPS.map(p=>p.id)){
     }
     return loaded.get(id).ready
   }))
+  return ids.every(id=>loaded.has(id))   // 못 받은 것은 위에서 빠진다
 }
 export function drawProps(ctx,w,h,{pts:p,roll,yaw,w:width},ids){
   for(const id of ids){
