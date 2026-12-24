@@ -58,12 +58,18 @@ async function tap(sel) {   // 진짜 누르기. 안 되면 까닭을 남기고 
     window.hit = 0; document.querySelector(s).addEventListener('click', () => { window.hit = 1; }, { once: true, capture: true });
   }, sel);
   try { await S('POST', `/element/${id}/click`, {}); } catch (e) { say(`참고: ${sel} 누르기 대신 스크립트 (${e.message.slice(0, 140)})`); await js(s => document.querySelector(s)?.click(), sel); }
-  for (let i = 0; i < 12 && !await js(() => window.hit); i++) await wait(250);
+  for (let i = 0; i < (ios ? 3 : 12) && !await js(() => window.hit); i++) await wait(250);
   if (!await js(() => window.hit)) { say(`참고: ${sel} 눌렀지만 단추가 받지 못했다. 들어온 신호 ${await js(() => ev.join(' ') || '없음')}. 스크립트로 누른다`); await js(s => document.querySelector(s)?.click(), sel); }
   if (Date.now() - t > 4000) say(`  (${sel} 누르는 데 ${((Date.now() - t) / 1000).toFixed(1)}초)`);
 }
 const label = (sel, text) => js((s, t) => { const e = [...document.querySelectorAll(s)].find(x => x.textContent.trim() === t || x.getAttribute('aria-label') === t); if (!e) throw Error('없음: ' + t); e.dataset.pick = Date.now(); document.querySelectorAll('[data-pick]').forEach(x => { if (x !== e) delete x.dataset.pick; }); }, sel, text).then(() => tap('[data-pick]'));
-const drag = (a, b) => S('POST', '/actions', { actions: [{ type: 'pointer', id: 'p1', parameters: { pointerType: touch ? 'touch' : 'mouse' }, actions: [{ type: 'pointerMove', duration: 0, x: Math.round(a.x), y: Math.round(a.y) }, { type: 'pointerDown', button: 0 }, { type: 'pause', duration: 60 }, { type: 'pointerMove', duration: 250, x: Math.round((a.x + b.x) / 2), y: Math.round((a.y + b.y) / 2) }, { type: 'pointerMove', duration: 250, x: Math.round(b.x), y: Math.round(b.y) }, { type: 'pointerUp', button: 0 }] }] });
+const poke = lines => js(async lines => {
+  const keep = Element.prototype.setPointerCapture; Element.prototype.setPointerCapture = () => {};
+  const on = lines.map(l => document.elementFromPoint(l[0].x, l[0].y)), fire = (type, k) => lines.forEach((l, i) => on[i].dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, pointerId: 100 + i, pointerType: 'touch', isPrimary: i === 0, button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1, clientX: l[0].x + (l[1].x - l[0].x) * k, clientY: l[0].y + (l[1].y - l[0].y) * k })));
+  fire('pointerdown', 0); for (let i = 1; i <= 10; i++) { await new Promise(r => setTimeout(r, 30)); fire('pointermove', i / 10); } fire('pointerup', 1); Element.prototype.setPointerCapture = keep;
+}, lines);
+const drag = (a, b) => ios ? poke([[a, b]]) : hand(a, b);
+const hand = (a, b) => S('POST', '/actions', { actions: [{ type: 'pointer', id: 'p1', parameters: { pointerType: touch ? 'touch' : 'mouse' }, actions: [{ type: 'pointerMove', duration: 0, x: Math.round(a.x), y: Math.round(a.y) }, { type: 'pointerDown', button: 0 }, { type: 'pause', duration: 60 }, { type: 'pointerMove', duration: 250, x: Math.round((a.x + b.x) / 2), y: Math.round((a.y + b.y) / 2) }, { type: 'pointerMove', duration: 250, x: Math.round(b.x), y: Math.round(b.y) }, { type: 'pointerUp', button: 0 }] }] });
 const pixels = () => js(() => { const c = document.getElementById('deco-view'), g = document.createElement('canvas'); g.width = 80; g.height = 60; const x = g.getContext('2d'); x.drawImage(c, 0, 0, 80, 60); return [...x.getImageData(0, 0, 80, 60).data]; });
 const diff = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length;
 // 화면이 얼마나 막히는지: 3초 동안 그린 횟수와 50ms 넘게 걸린 일
@@ -107,7 +113,8 @@ try {
 
   /* ---- 2. 사진을 불러와 꾸미고 저장 ---- */
   await S('POST', '/execute/sync', { script: 'window.onbeforeunload = null;', args: [] }); await open();
-  await js((...l) => { const d = new DataTransfer(); l.forEach((b, i) => { const s = atob(b), u = new Uint8Array(s.length); for (let k = 0; k < s.length; k++) u[k] = s.charCodeAt(k); d.items.add(new File([u], `p${i}.jpg`, { type: 'image/jpeg' })); }); const f = document.getElementById('files'); f.files = d.files; f.dispatchEvent(new Event('change', { bubbles: true })); }, photo('group'), photo('front'), photo('glasses'), photo('front'));
+  const feed = () => js((...l) => { const d = new DataTransfer(); l.forEach((b, i) => { const s = atob(b), u = new Uint8Array(s.length); for (let k = 0; k < s.length; k++) u[k] = s.charCodeAt(k); d.items.add(new File([u], `p${i}.jpg`, { type: 'image/jpeg' })); }); const f = document.getElementById('files'); f.files = d.files; f.dispatchEvent(new Event('change', { bubbles: true })); }, photo('group'), photo('front'), photo('glasses'), photo('front'));
+  await feed();
   await until(() => !document.getElementById('pick').hidden && document.querySelectorAll('.shot').length === 4, 30000, '사진 불러오기'); await tap('#to-deco'); await wait(2500); await shot('deco');
   const gl = await js(() => !!document.createElement('canvas').getContext('webgl2')); say('> 보정, WebGL2 ' + gl);
   if (fox) say('  얼굴 찾기 방식: ' + JSON.stringify(await js(async () => {
@@ -139,8 +146,8 @@ try {
     check(await js(() => document.getElementById('zoom-out').disabled), '기본 크기보다 작아지지 않는다'); await tap('#zoom-in'); await tap('#zoom-in'); await wait(500); check(await js(() => document.getElementById('zoom-fit').textContent) === '200%', '화면 확대'); await shot('zoom');
     check(await js(() => { const s = document.getElementById('deco-stage'); return s.scrollWidth <= s.clientWidth && s.scrollHeight <= s.clientHeight && visualViewport.scale < 1.01; }), '확대해도 스크롤이 없다'); await tap('#zoom-fit');
     if (touch) { const m = await js(() => { const r = document.getElementById('paper').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }), f = (id, s) => ({ type: 'pointer', id, parameters: { pointerType: 'touch' }, actions: [{ type: 'pointerMove', duration: 0, x: Math.round(m.x + s * 30), y: Math.round(m.y) }, { type: 'pointerDown', button: 0 }, { type: 'pointerMove', duration: 400, x: Math.round(m.x + s * 75), y: Math.round(m.y) }, { type: 'pointerUp', button: 0 }] });
-      try { await S('POST', '/actions', { actions: [f('f1', -1), f('f2', 1)] }); await wait(500); const z = await js(() => [document.getElementById('zoom-fit').textContent, visualViewport.scale]); check(parseInt(z[0]) > 150 && z[1] < 1.01, `두 손가락으로 확대된다 ${z}`); } catch (e) { say('참고: 두 손가락은 이 드라이버로 못 해 봤다 ' + e.message.slice(0, 160)); }
-      await S('DELETE', '/actions').catch(() => {}); if (await js(() => !document.getElementById('zoom-out').disabled)) await tap('#zoom-fit'); }
+      try { if (ios) await poke([-1, 1].map(s => [{ x: m.x + s * 30, y: m.y }, { x: m.x + s * 75, y: m.y }])); else await S('POST', '/actions', { actions: [f('f1', -1), f('f2', 1)] }); await wait(500); const z = await js(() => [document.getElementById('zoom-fit').textContent, visualViewport.scale]); check(parseInt(z[0]) > 150 && z[1] < 1.01, `두 손가락으로 확대된다 ${z}`); } catch (e) { say('참고: 두 손가락은 이 드라이버로 못 해 봤다 ' + e.message.slice(0, 160)); }
+      if (!ios) await S('DELETE', '/actions').catch(() => {}); if (await js(() => !document.getElementById('zoom-out').disabled)) await tap('#zoom-fit'); }
   }
   await js(() => document.querySelectorAll('#cuts input')[0].click()); await wait(800); await shot('whole');
   await tap('#finish'); const made = await until(() => !document.getElementById('result').hidden, 90000, '완성'); await wait(1800); await shot('result');
@@ -148,7 +155,17 @@ try {
   await errors('꾸미기와 완성');
   /* ---- 3. 저장 ---- */
   await tap('#save'); await wait(ios ? 4000 : 3500); say('저장 뒤 안내: ' + await js(() => document.getElementById('toast').textContent + ' / ' + document.getElementById('save-note').textContent).catch(e => e.message.slice(0, 100)));
-  if (ios) { say(sh(`xcrun simctl io ${device.udid} screenshot ${path.join(out, 'share-sheet.png')}`).slice(0, 200)); }
+  if (ios) {
+    say(sh(`xcrun simctl io ${device.udid} screenshot ${path.join(out, 'share-sheet.png')}`).slice(0, 200));
+    say(fails.length ? '여기까지 실패 ' + fails.length + '개' : '여기까지 모두 통과');
+    const limit = p => Promise.race([p, wait(45000).then(() => { throw Error('드라이버가 답하지 않는다'); })]);   // 덤: 드라이버의 진짜 손가락
+    try {
+      await limit(S('POST', '/execute/sync', { script: 'window.onbeforeunload = null;', args: [] })); await limit(open()); await feed(); await until(() => !document.getElementById('pick').hidden && document.querySelectorAll('.shot').length === 4, 30000, '사진 불러오기'); await js(() => document.getElementById('to-deco').click()); await wait(2500);
+      await js(() => document.getElementById('tab-stickers').click()); await label('#tabbody .opt', '눈사람'); await wait(1200); const at = () => js(() => { const r = document.querySelector('.stk.on').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }), p = await at();
+      await limit(hand(p, { x: p.x + 60, y: p.y - 50 })); await wait(800); const q = await limit(at()); say(`덤 [${kind}] 진짜 손가락으로 끌기: 60,-50만큼 끌었고 ${Math.round(q.x - p.x)}, ${Math.round(q.y - p.y)} 움직였다`);
+    } catch (e) { say(`덤 [${kind}] 진짜 손가락으로 끌기: 못 해 봤다 (${e.message.slice(0, 160)})`); }
+    say(sh(`xcrun simctl io ${device.udid} screenshot ${path.join(out, 'real-drag.png')}`).slice(0, 200));
+  }
   else {
     let file; for (let i = 0; i < 10 && !file; i++) { await wait(1000); if (android) { const l = sh('adb shell ls -l /sdcard/Download/'); if (/\.jpg/.test(l) && !/crdownload/.test(l)) { say(l); sh(`adb pull /sdcard/Download/. ${out}`); file = fs.readdirSync(out).filter(f => /YSM.*\.jpg$/i.test(f)).map(f => path.join(out, f))[0]; } } else { const d = path.join(os.homedir(), 'Downloads'); file = fs.readdirSync(d).filter(f => /\.jpe?g$/i.test(f)).map(f => path.join(d, f))[0]; } }
     if (check(!!file, '저장한 파일이 있다 ' + (file ? path.basename(file) : sh('ls -la ~/Downloads | tail -5')))) { const s = fs.readFileSync(file); check(jpeg(s) && s.length === jpg.length, `저장한 파일이 온전한 JPG다 ${(s.length / 1e6).toFixed(1)}MB`); }

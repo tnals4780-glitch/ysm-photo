@@ -14,9 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: a, os: macos-15, list: 'ipad:26 iphone:26 mac-safari:' }
-          - { name: b, os: macos-15-intel, list: 'mac-safari: ipad:18 iphone:18' }
-          - { name: c, os: macos-26, list: 'mac-safari: ipad:26 iphone:26' }
+          - { name: a, os: macos-15, list: 'ipad:26 mac-safari: iphone:26 ipad:18 iphone:18' }
+          - { name: b, os: macos-26, list: 'mac-safari: ipad:26 iphone:26' }
+          - { name: c, os: macos-15-intel, list: 'mac-safari: ipad:18 iphone:18' }
     steps:
       - uses: actions/checkout@v4
       - run: sudo safaridriver --enable
