@@ -149,11 +149,18 @@ function dropShot(s) { URL.revokeObjectURL(s.url); if (s.canvas) s.canvas.width 
 
 /* ---- 촬영 ---- */
 const view = $('view'), vctx = view.getContext('2d');
-let cam = null, camTry = 0, faces = [], detector = null, liveBeauty = true, raf = 0, burst = null, reel = [], facing = 'user', camId;
+let cam = null, camTry = 0, faces = [], detector = null, liveBeauty = true, raf = 0, burst = null, reel = [], facing = 'user';
+// PC에서 직접 고른 카메라만 기억한다. chosen: 이번에 막 골라서 아직 켜 보지 않은 것
+const CAM_KEY = 'ysm-photo-camera';
+let camId = touch ? undefined : savedCam(), chosen = false;
+let snaps = 0, tail = Promise.resolve(), nextClip = 0;   // '바로' 찍기: 담는 중인 장수와 그 순서
+function savedCam(id) {
+  try { if (id === undefined) return localStorage.getItem(CAM_KEY) || undefined; id ? localStorage.setItem(CAM_KEY, id) : localStorage.removeItem(CAM_KEY); } catch {}
+}
 let beat = null;   // 미리보기 속도 기록
 
 for (const [id, L] of Object.entries(LAYOUTS)) $('shoot-layout').append(radio('layout', id, id === doc.layout, shapeOf(L), L.name, () => { doc.layout = id; fitFinder(); }));
-for (const n of [3, 5, 10]) $('shoot-timer').append(radio('timer', n, n === timer, el('span', {}, `${n}초`), null, () => { timer = n; }));
+for (const n of [0, 3, 5, 10]) $('shoot-timer').append(radio('timer', n, n === timer, el('span', {}, n ? `${n}초` : '바로'), n ? null : '바로 찍기', () => { timer = n; reel = []; syncShoot(); }));
 function radio(name, value, checked, face, label, onpick) {
   return el('label', {}, el('input', { type: 'radio', name, value, checked, 'aria-label': label, onchange: onpick }), face);
 }
@@ -187,11 +194,18 @@ function syncToggles() {
   $('sound').setAttribute('aria-pressed', String(!sound.isMuted()));
   $('sound').querySelector('use').setAttribute('href', sound.isMuted() ? '#i-mute' : '#i-sound');
 }
-$('swap-cam').onclick = async () => {
-  if (touch) { facing = facing === 'user' ? 'environment' : 'user'; camId = undefined; }
-  else { const mine = camTry, all = await listCameras(); if (mine !== camTry || screen !== 'shoot' || burst) return; const i = all.findIndex(c => c.deviceId === cam?.deviceId); camId = all[(i + 1) % all.length]?.deviceId; }
-  startCamera();
-};
+$('swap-cam').onclick = () => { facing = facing === 'user' ? 'environment' : 'user'; startCamera(); };
+$('cam-list').onchange = e => { camId = e.target.value; chosen = true; e.target.blur(); startCamera(); };
+// 켜졌든 못 켰든 다시 읽어서, 켜지지 않는 카메라에서도 다른 카메라로 빠져나갈 수 있게 한다
+async function syncCameras() {
+  const all = (await listCameras()).filter(c => c.deviceId), many = all.length > 1, now = cam?.deviceId || camId, list = $('cam-list');
+  $('swap-cam').hidden = !touch || !many; $('cam-pick').hidden = touch || !many;
+  if (touch) return;
+  list.replaceChildren(...all.map((c, i) => el('option', { value: c.deviceId }, c.label.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*$/i, '').trim() || `카메라 ${i + 1}`)));
+  if (all.some(c => c.deviceId === now)) list.value = now;
+  else { list.prepend(el('option', { value: '', disabled: true, hidden: true }, '골라 주세요')); list.value = ''; }
+}
+navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (screen === 'shoot') syncCameras(); });
 
 function enterShoot() {
   retake = history.state?.retake ?? null;
@@ -201,7 +215,7 @@ function enterShoot() {
   syncProps(); syncToggles(); syncShoot(); fitFinder(); startCamera();
 }
 function leaveShoot() { stopBurst(); shutCamera(); retake = null; }
-function shutCamera() { camTry++; cancelAnimationFrame(raf); if (cam) { cam.onLost = null; closeCamera(cam); cam = null; } faces = []; }
+function shutCamera() { camTry++; cancelAnimationFrame(raf); if (cam) { cam.onLost = null; closeCamera(cam); cam = null; } faces = []; reel = []; }
 
 const TROUBLE = {
   denied: ['카메라가 막혀 있어요', () => env.os === 'ios' ? '설정 > 앱 > Safari > 카메라를 "허용"으로 바꾸거나, 주소창 왼쪽 단추에서 웹 사이트 설정을 열어 카메라를 허용해 주세요.' : '주소창 왼쪽의 자물쇠나 설정 단추를 누르고 카메라를 "허용"으로 바꿔 주세요.\n그다음 다시 켜기를 눌러 주세요.'],
@@ -216,6 +230,7 @@ function trouble(code) {
   const [title, text] = TROUBLE[code] ?? TROUBLE.unknown;
   $('trouble').querySelector('h2').textContent = title; $('trouble').querySelector('p').textContent = text();
   $('trouble').hidden = false; $('finder').hidden = true; $('fire').disabled = true;
+  syncCameras().then(() => { if (!$('cam-pick').hidden) $('trouble').querySelector('p').textContent = text() + '\n카메라 칸에서 다른 카메라를 골라도 돼요.'; });
 }
 $('retry').onclick = () => startCamera();
 
@@ -224,17 +239,34 @@ async function startCamera() {
   const mine = camTry;
   $('trouble').hidden = true; $('finder').hidden = false; $('fire').disabled = true;
   $('wait').hidden = $('drape').classList.contains('open');
+  const forget = () => { savedCam(''); camId = undefined; };
+  const slow = setTimeout(syncCameras, 2000);   // 응답 없는 카메라를 기다리는 동안에도 다른 것을 고를 수 있게
   try {
+    if (camId && !chosen) {
+      const all = (await listCameras()).filter(c => c.deviceId);
+      if (mine !== camTry) return;
+      if (all.length && !all.some(c => c.deviceId === camId)) forget();
+    }
     const got = await openCamera({ facing, deviceId: camId });
     if (mine !== camTry) return closeCamera(got);   // 기다리는 사이 화면을 떠났다
     cam = got;
-  } catch (e) { if (mine === camTry) trouble(e.code); return; }
+    if (camId && cam.deviceId !== camId) forget();   // 다른 카메라가 대신 켜졌다
+    else if (chosen) savedCam(camId);
+    chosen = false;
+  } catch (e) {
+    if (mine !== camTry) return;
+    if (camId && e.code !== 'denied') {
+      if (!chosen) { forget(); return startCamera(); }
+      savedCam('');
+    }
+    return trouble(e.code);
+  } finally { clearTimeout(slow); }
   cam.onLost = lost;
   $('wait').hidden = true; $('fire').disabled = false; beat = null;
   fitFinder(); loop();
   openDrape();
   if (!document.activeElement || document.activeElement === document.body || document.activeElement.tagName === 'H1') $('fire').focus({ preventScroll: true });
-  listCameras().then(l => { $('swap-cam').hidden = l.length < 2; });
+  syncCameras();
   findFaces().then(d => { detector = d; }, () => { if (screen === 'shoot' && liveBeauty) toast('얼굴 보정을 불러오지 못했어요. 촬영은 그대로 할 수 있어요.'); });
   preloadProps(doc.mix ? undefined : Object.values(doc.props).filter(Boolean));
 }
@@ -276,6 +308,7 @@ function loop(now = performance.now()) {
   pace(now, wantBeauty);
   if (v.currentTime === lastTime) return;
   lastTime = v.currentTime; frameNo++;
+  if (!timer && now >= nextClip) { nextClip = now + 118; keepClip(); }   // '바로'는 언제 누를지 몰라 최근 1.5초를 돌려 담는다
   if (detector && (wantProps || wantBeauty) && !burst?.still && frameNo % beat.every === 0) {
     const t = performance.now();
     try { faces = detector.live(v, t); } catch { faces = []; }
@@ -309,34 +342,38 @@ const quota = () => retake ? 1 : BURST;
 const bursted = () => retake ? [] : shots.filter(s => s.burst);
 function syncShoot() {
   const n = bursted().length;
-  $('fire').querySelector('span').textContent = retake ? '한 장 다시 찍기' : n >= BURST ? '새로 6장 촬영' : n ? `이어서 촬영 (${n + 1}번째부터)` : '촬영 시작';
-  $('shoot-note').textContent = retake ? '이 사진 한 장만 바꿔요.' : n >= BURST ? '전에 찍은 6장을 지우고 다시 찍어요.' : '6장을 이어서 찍고, 그중 네 장을 골라요.';
+  $('fire').querySelector('span').textContent = retake ? '한 장 다시 찍기' : n >= BURST ? '새로 6장 촬영' : !timer ? `찍기 (${Math.min(n + snaps + 1, BURST)}/${BURST})` : n ? `이어서 촬영 (${n + 1}번째부터)` : '촬영 시작';
+  $('shoot-note').textContent = retake ? '이 사진 한 장만 바꿔요.' : n >= BURST ? '전에 찍은 6장을 지우고 다시 찍어요.' : !timer ? '누를 때마다 바로 한 장씩 찍어요. 6장까지 찍을 수 있어요.' : '6장을 이어서 찍고, 그중 네 장을 골라요.';
   $('to-pick').hidden = !shots.length || !!retake; $('to-pick').textContent = `고르러 가기 (${shots.length}장)`;
   $('taken').replaceChildren(...Array.from({ length: quota() }, (_, i) => { const s = bursted()[i]; return el('li', {}, s ? thumb(s) : null); }));
   $('nth').textContent = `${Math.min(n + 1, quota())} / ${quota()}`;
 }
 function thumb(s) { const i = el('img', { src: s.url, alt: '' }); if (s.mirror) i.style.transform = 'scaleX(-1)'; return i; }
-$('to-pick').onclick = () => go('pick');
+$('to-pick').onclick = async () => { await tail; if (screen === 'shoot') go('pick'); };   // 담는 중인 사진까지 데려간다
 $('fire').onclick = startBurst;
 $('stop').onclick = () => { stopBurst(); if (!retake && shots.length) go('pick'); };
+// 스페이스는 누르는 순간 찍는다. 키보드로 옮겨 다니는 중인 단추에서는 그 단추를 누르는 키로 남겨 둔다.
+let spaceShot = false;
 addEventListener('keydown', e => {
-  if (e.code !== 'Space' || screen !== 'shoot' || $('dlg').open || e.target.closest?.('button, input, a')) return;
-  e.preventDefault(); if (!e.repeat && !burst && !$('fire').disabled) startBurst();
+  if (e.code !== 'Space' || screen !== 'shoot' || $('dlg').open) return;
+  const on = e.target.closest?.('button, input, select, a'), fire = $('fire');
+  if (on && (burst || fire.disabled || on.matches('select') || on !== fire && on.matches(':focus-visible') && !on.checked)) return;
+  e.preventDefault(); if (e.repeat || burst || fire.disabled) return;
+  spaceShot = true; startBurst();
 });
+addEventListener('keyup', e => { if (e.code === 'Space' && spaceShot) { spaceShot = false; e.preventDefault(); } });   // 뗄 때 단추가 한 번 더 눌리지 않게
 
 async function startBurst() {
+  if (!timer) return snap();
   try { await shootAll(); } catch (e) {
     console.warn(e); if (!burst) return;
     stopBurst(); toast('사진을 담지 못했어요. 다시 찍어 주세요.');
   }
 }
 async function shootAll() {
-  if (burst || !cam) return;
+  if (burst || snaps || !cam) return;
   sound.unlock();
-  if (!retake && bursted().length >= BURST) {
-    const old = new Set(bursted()); old.forEach(dropShot);
-    shots = shots.filter(s => !old.has(s)); picks = picks.filter(id => shots.some(s => s.id === id));
-  }
+  if (!retake) clearFull();
   $('toast').classList.remove('on');
   const run = burst = { still: false };
   $('shoot').classList.add('shooting'); $('shoot-panel').hidden = true; $('burst').hidden = false;
@@ -353,9 +390,42 @@ async function shootAll() {
   await wait(500);
   if (burst === run) { stopBurst(); go('pick'); }
 }
+function clearFull() {
+  if (bursted().length < BURST) return;
+  const old = new Set(bursted()); old.forEach(dropShot);
+  shots = shots.filter(s => !old.has(s)); picks = picks.filter(id => shots.some(s => s.id === id));
+}
+// '바로': 누른 순간의 화면을 잡아 두고, 누른 순서대로 담는다
+function snap() {
+  if (burst || !cam || $('fire').disabled || snaps && (retake || bursted().length + snaps >= BURST)) return;
+  const target = retake, mine = era, before = tail;
+  sound.unlock(); $('toast').classList.remove('on');
+  if (!target) clearFull();
+  snaps++;
+  const shot = expose([...reel]);
+  shot.catch(() => {});
+  syncShoot();
+  tail = before.then(async () => {
+    let got;
+    try { got = await shot; } catch (e) { console.warn(e); }
+    snaps--;
+    if (mine !== era || screen !== 'shoot' || retake !== target) return;
+    if (!got) { syncShoot(); return toast('사진을 담지 못했어요. 다시 찍어 주세요.'); }
+    store(got);
+    if (target) { $('fire').disabled = true; return history.back(); }
+    syncShoot();
+    if (bursted().length >= BURST) finishSnaps(mine);
+  });
+}
+// 연달아 누르던 손이 다음 화면의 단추를 누르지 않게 잠깐 쉬었다 넘어간다
+async function finishSnaps(mine) {
+  $('fire').disabled = true; await wait(500);
+  if (mine !== era || screen !== 'shoot') return;
+  if ($('dlg').open) $('fire').disabled = !cam; else go('pick');
+}
 async function countdown(run) {
   reel = [];
-  const until = performance.now() + timer * 1000; let shown = 0, nextClip = 0;
+  const until = performance.now() + timer * 1000; let shown = 0; nextClip = 0;
   for (;;) {
     const left = until - performance.now();
     if (burst !== run) return false;
@@ -369,20 +439,25 @@ async function countdown(run) {
 }
 function keepClip() {
   const c = grabFrame(cam.video, 480);   // 소품과 보정은 꾸민 대로 나중에 입힌다
+  if (reel.length > 12) reel.shift();
   reel.push(canvasToBlob(c, 'image/jpeg', .85).catch(() => null).finally(() => { c.width = 0; }));
 }
 async function capture(run) {
-  const clip = reel, flip = mirror(), raw = grabFrame(cam.video);
-  run.still = false;
-  sound.shutter(); $('count').textContent = ''; $('shoot').classList.remove('lit');
+  const shot = expose(reel);
+  run.still = false; $('count').textContent = ''; $('shoot').classList.remove('lit');
+  const got = await shot;
+  if (burst === run) store(got);
+}
+async function expose(clip) {
+  const flip = mirror(), raw = grabFrame(cam.video);
+  sound.shutter();
   const f = $('flash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on');
-  const [blob, ...frames] = await Promise.all([canvasToBlob(raw), ...clip]);
-  raw.width = 0;
-  if (burst !== run) return;
-  if (retake) {
-    const s = shots.find(x => x.id === retake); dropShot(s);
-    Object.assign(s, { blob, url: URL.createObjectURL(blob), mirror: flip, clip: frames.filter(Boolean), canvas: null, faces: null, rev: (s.rev ?? 0) + 1 });
-  } else addShot(blob, flip, frames.filter(Boolean)).burst = true;
+  try { const [blob, ...frames] = await Promise.all([canvasToBlob(raw), ...clip]); return { blob, flip, frames: frames.filter(Boolean) }; } finally { raw.width = 0; }
+}
+function store({ blob, flip, frames }) {
+  if (!retake) return addShot(blob, flip, frames).burst = true;
+  const s = shots.find(x => x.id === retake); dropShot(s);
+  Object.assign(s, { blob, url: URL.createObjectURL(blob), mirror: flip, clip: frames, canvas: null, faces: null, rev: (s.rev ?? 0) + 1 });
 }
 function stopBurst() {
   burst = null; $('count').textContent = ''; $('shoot').classList.remove('lit', 'shooting');
