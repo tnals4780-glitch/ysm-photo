@@ -39,7 +39,7 @@ if (ios) {
 else if (android) caps = { browserName: 'chrome', 'goog:chromeOptions': { androidPackage: 'com.android.chrome', args: ['--no-first-run', '--disable-fre', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', ...(process.env.NOGL ? ['--disable-3d-apis'] : [])] } };
 
 let sid;
-for (let i = 0; !sid; i++) { await wait(3000); try { const s = await call('POST', '/session', { capabilities: { alwaysMatch: caps } }); sid = s.sessionId; say(`브라우저 ${s.capabilities.browserName} ${s.capabilities.browserVersion} ${s.capabilities.platformName ?? ''}`); } catch (e) { say('연결 다시: ' + e.message.slice(0, 200)); if (i > 8) { say('실패 브라우저를 열지 못했다'); process.exit(1); } } }
+for (let i = 0; !sid; i++) { await wait(3000); try { const s = await call('POST', '/session', { capabilities: { alwaysMatch: { ...caps, ...(android ? { unhandledPromptBehavior: 'accept' } : {}) } } }); sid = s.sessionId; say(`브라우저 ${s.capabilities.browserName} ${s.capabilities.browserVersion} ${s.capabilities.platformName ?? ''}`); } catch (e) { say('연결 다시: ' + e.message.slice(0, 200)); if (i > 8) { say('실패 브라우저를 열지 못했다'); process.exit(1); } } }
 const S = (m, p, b) => call(m, `/session/${sid}${p}`, b);
 await S('POST', '/timeouts', { script: 150000, pageLoad: 60000 }).catch(e => say(e.message));
 async function js(fn, ...args) {
@@ -50,15 +50,21 @@ async function until(fn, ms, what, ...args) { const t = Date.now(); for (;;) { c
 let n = 0; const shot = async name => { try { fs.writeFileSync(path.join(out, `${String(++n).padStart(2, '0')}-${name}.png`), Buffer.from(await S('GET', '/screenshot'), 'base64')); } catch (e) { say('화면 저장 실패 ' + e.message.slice(0, 120)); } };
 const seen = sel => js(s => { const e = document.querySelector(s); return !!e && !e.closest('[hidden]') && e.getClientRects().length > 0; }, sel);
 async function tap(sel) {   // 진짜 누르기. 안 되면 까닭을 남기고 스크립트로 누른다
-  const [[, id]] = Object.entries(await S('POST', '/element', { using: 'css selector', value: sel }));
-  try { await S('POST', `/element/${id}/click`, {}); } catch (e) { say(`참고: ${sel} 누르기 대신 스크립트 (${e.message.slice(0, 140)})`); await js(s => document.querySelector(s).click(), sel); }
+  const [[, id]] = Object.entries(await S('POST', '/element', { using: 'css selector', value: sel })), t = Date.now();
+  await js(s => { window.hit = 0; document.querySelector(s).addEventListener('click', () => { window.hit = 1; }, { once: true, capture: true }); }, sel);
+  try { await S('POST', `/element/${id}/click`, {}); } catch (e) { say(`참고: ${sel} 누르기 대신 스크립트 (${e.message.slice(0, 140)})`); await js(s => document.querySelector(s)?.click(), sel); }
+  for (let i = 0; i < 12 && !await js(() => window.hit); i++) await wait(250);
+  if (!await js(() => window.hit)) { say(`참고: ${sel} 눌렀지만 단추가 받지 못했다. 선택된 글자 "${await js(() => String(getSelection()))}". 스크립트로 누른다`); await js(s => document.querySelector(s)?.click(), sel); }
+  if (Date.now() - t > 4000) say(`  (${sel} 누르는 데 ${((Date.now() - t) / 1000).toFixed(1)}초)`);
 }
 const label = (sel, text) => js((s, t) => { const e = [...document.querySelectorAll(s)].find(x => x.textContent.trim() === t || x.getAttribute('aria-label') === t); if (!e) throw Error('없음: ' + t); e.dataset.pick = Date.now(); document.querySelectorAll('[data-pick]').forEach(x => { if (x !== e) delete x.dataset.pick; }); }, sel, text).then(() => tap('[data-pick]'));
 const drag = (a, b) => S('POST', '/actions', { actions: [{ type: 'pointer', id: 'p1', parameters: { pointerType: touch ? 'touch' : 'mouse' }, actions: [{ type: 'pointerMove', duration: 0, x: Math.round(a.x), y: Math.round(a.y) }, { type: 'pointerDown', button: 0 }, { type: 'pause', duration: 60 }, { type: 'pointerMove', duration: 250, x: Math.round((a.x + b.x) / 2), y: Math.round((a.y + b.y) / 2) }, { type: 'pointerMove', duration: 250, x: Math.round(b.x), y: Math.round(b.y) }, { type: 'pointerUp', button: 0 }] }] });
 const pixels = () => js(() => { const c = document.getElementById('deco-view'), g = document.createElement('canvas'); g.width = 80; g.height = 60; const x = g.getContext('2d'); x.drawImage(c, 0, 0, 80, 60); return [...x.getImageData(0, 0, 80, 60).data]; });
 const diff = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length;
+// 화면이 얼마나 막히는지: 3초 동안 그린 횟수와 50ms 넘게 걸린 일
+const load = async where => say(`  ${where}: ${JSON.stringify(await js(async () => { let busy = 0, n = 0, f = 0; const t = performance.now(), end = t + 3000; let last = t, worst = 0; const tick = now => { f++; worst = Math.max(worst, now - last); last = now; if (now < end) requestAnimationFrame(tick); }; requestAnimationFrame(tick); try { const o = new PerformanceObserver(l => l.getEntries().forEach(e => { busy += e.duration; n++; })); o.observe({ entryTypes: ['longtask'] }); } catch {} await new Promise(r => setTimeout(r, 3200)); return { 초당그림: Math.round(f / 3), 가장긴틈ms: Math.round(worst), 긴일: n, 막힌ms: Math.round(busy) }; }))}`);
 async function open() {
-  await S('POST', '/url', { url }); await js(() => {
+  try { await S('POST', '/url', { url }); } catch (e) { if (!/alert/.test(e.message)) throw e; say('참고: 나가기 확인 창이 떠서 나가기를 눌렀다'); await S('POST', '/alert/accept', {}).catch(() => {}); await wait(2000); await S('POST', '/url', { url }); } await js(() => {
     window.errs = []; addEventListener('error', e => errs.push(e.message)); addEventListener('unhandledrejection', e => errs.push('거부 ' + (e.reason?.message ?? e.reason)));
     for (const k of ['error', 'warn']) { const f = console[k]; console[k] = (...a) => { errs.push(k + ' ' + a.map(x => x?.message ?? x).join(' ')); f.apply(console, a); }; }
     return document.fonts.ready.then(() => 1);
@@ -74,7 +80,7 @@ try {
   if (!touch) await S('POST', '/window/rect', { x: 0, y: 0, width: 1440, height: 900 }).catch(e => say(e.message));
   /* ---- 1. 카메라로 찍고 움직이는 네컷까지 ---- */
   await open(); say('크기 ' + JSON.stringify(await js(() => ({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio, ua: navigator.userAgent, 터치: navigator.maxTouchPoints, 공유: !!navigator.canShare?.({ files: [new File(['x'], 'a.jpg', { type: 'image/jpeg' })] }) }))));
-  await wait(1500); await shot('start'); await tap('#go-shoot');
+  await wait(1500); await shot('start'); await load('첫 화면'); check(await js(() => { const a = document.querySelector('.arch').getBoundingClientRect(); return a.width > 100 && a.height > 120; }), '커튼이 보인다'); await tap('#go-shoot');
   await until(() => !document.getElementById('fire').disabled || !document.getElementById('trouble').hidden, 40000, '카메라');
   if (await seen('#trouble')) {
     say('카메라 안내: ' + await js(() => document.getElementById('trouble').innerText.replace(/\s+/g, ' '))); await shot('trouble');
@@ -82,7 +88,7 @@ try {
     await js(async b => { const i = new Image(); i.src = 'data:image/jpeg;base64,' + b; await i.decode(); const c = document.createElement('canvas'); c.width = 1440; c.height = 1080; const g = c.getContext('2d'); let t = 0; const paint = () => { t++; const m = Math.sin(t / 6) * 30; g.drawImage(i, m - 30, -20, 1500, 1125); }; paint(); setInterval(paint, 60); navigator.mediaDevices.getUserMedia = async () => c.captureStream(20); }, photo('group'));
     await tap('#retry'); await until(() => !document.getElementById('fire').disabled, 20000, '대신 넣은 영상');
   }
-  await wait(1800); await shot('shoot'); check(!await js(() => !!document.querySelector('#shoot-props, #live-beauty')), '촬영 화면에 꾸미기가 없다');
+  await wait(1800); await shot('shoot'); await load('촬영 화면'); check(!await js(() => !!document.querySelector('#shoot-props, #live-beauty')), '촬영 화면에 꾸미기가 없다');
   await js(() => { [...document.querySelectorAll('#shoot-timer label')].find(l => /10초/.test(l.textContent)).querySelector('input').click(); }); await tap('#fire'); await wait(1300); await shot('count');
   const now = await seen('#now2') ? '#now2' : '#now'; check(await seen(now), '세는 중에 바로 찍기가 보인다');
   const t0 = Date.now(); for (let i = 1; i <= 6 && !await seen('#pick'); i++) { const a = Date.now(); await tap(now); const b = Date.now(); await until(k => document.querySelectorAll('#taken img').length >= k || !document.getElementById('pick').hidden, 30000, i + '번째 사진', i); say(`  ${i}번째: 누르기 ${b - a}ms, 담기 ${Date.now() - b}ms`); }

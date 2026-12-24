@@ -86,8 +86,8 @@ export function createEditor({ $, toast, shapeOf }) {
     const b = at({ x, y }); pan(u - b.x / full.w, v - b.y / full.h);
   }
   function step(to) { const r = stage.getBoundingClientRect(); zoomTo(to, r.left + r.width / 2, r.top + r.height / 2); }
-  $('zoom-in').onclick = () => step(ZOOMS.find(z => z > zoom + .01));
-  $('zoom-out').onclick = () => step(ZOOMS.findLast(z => z < zoom - .01));
+  $('zoom-in').onclick = () => step(ZOOMS.find(z => z > zoom + .01) ?? 4);
+  $('zoom-out').onclick = () => step(ZOOMS.findLast(z => z < zoom - .01) ?? 1);
   $('zoom-fit').onclick = () => step(1);
   // 네컷 한 장이 캔버스에서 차지하는 자리
   const spot = () => { const k = canvas.width / full.w / view.w; return { x: full.x * k, y: full.y * k, w: full.w * k, h: full.h * k }; };
@@ -372,8 +372,9 @@ export function createEditor({ $, toast, shapeOf }) {
   const picked = () => doc.stickers.find(s => s.id === sel);
   function unstick(s) { doc.stickers = doc.stickers.filter(x => x !== s); sel = null; }
   async function stick(s) {
+    const mine = session;
     if (s.src && !await loadImage(s.src)) return toast('이 스티커를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.');
-    if (!open) return;
+    if (mine !== session) return;   // 그림을 받는 사이 화면을 떠났다
     // 보이는 곳의 아홉 자리 가운데 다른 스티커에서 가장 먼 곳에 붙인다. 얼굴이 많은 가운데는 나중이다. 크기도 보이는 폭에 맞춘다.
     const spots = [.77, .23, .5].flatMap(y => [.23, .77, .5].map(x => ({ x: view.x + view.w * x, y: view.y + view.h * y })));
     const room = a => Math.min(...doc.stickers.map(b => Math.hypot((a.x - b.x) * full.w, (a.y - b.y) * full.h)));

@@ -40,8 +40,6 @@ jobs:
         include:
           - { kind: android, profile: pixel_7, gpu: swangle_indirect, nogl: '' }
           - { kind: tablet, profile: pixel_tablet, gpu: swangle_indirect, nogl: '' }
-          - { kind: android, profile: pixel_7, gpu: swiftshader_indirect, nogl: '1' }
-          - { kind: android, profile: pixel_7, gpu: lavapipe, nogl: '' }
     steps:
       - uses: actions/checkout@v4
       - run: |

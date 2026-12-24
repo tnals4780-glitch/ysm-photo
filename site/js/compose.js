@@ -7,7 +7,7 @@ import { SCENES, loadCutter, drawScene } from './cutout.js';
 import { blobToCanvas } from './camera.js';
 
 // 무대와 조작판을 좌우로 나누는 조건. app.css의 같은 @media와 함께 바꾼다.
-export const wide = matchMedia('(min-width: 900px), (orientation: landscape) and (max-height: 520px)');
+export const wide = matchMedia('(orientation: landscape) and (min-width: 900px), (orientation: landscape) and (max-height: 520px)');
 
 export function el(tag, props = {}, ...kids) {
   const node = document.createElement(tag);
@@ -72,7 +72,7 @@ export async function prepare(doc, small = false) {
   await Promise.all([small || loadProps(doc), ...list.filter(Boolean).map(loadImage), ...fonts.map(([id, t]) => document.fonts.load(fontCss(id, 40), t).catch(() => {}))]);
 }
 
-export const newCut = (shot = null, flip = false) => ({
+const newCut = (shot = null, flip = false) => ({
   shot, flip, zoom: 1, x: 0, y: 0, bg: '', level: 'natural', beauty: defaultBeauty(), color: defaultColor(),
   props: { head: null, eyes: null, nose: null, mouth: null }, mix: false,
 });
@@ -88,8 +88,8 @@ export function beautyEngine() { return engine ??= createBeauty(); }
 // 소품은 뒤쪽(작은) 얼굴부터 씌우고, 앞에 있는 큰 얼굴은 가리지 않게 그 얼굴 자리를 도려내고 그린다.
 const OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
 // 컷에서 고른 소품과, 네 컷을 그리는 데 필요한 소품 그림 받기
-export const worn = cut => Object.values(cut.props).filter(Boolean);
-export const loadProps = doc => preloadProps(doc.cuts.some(c => c.mix) ? PROPS.map(p => p.id) : doc.cuts.flatMap(worn));
+const worn = cut => Object.values(cut.props).filter(Boolean);
+const loadProps = doc => preloadProps(doc.cuts.some(c => c.mix) ? PROPS.map(p => p.id) : doc.cuts.flatMap(worn));
 const HEADS = PROPS.filter(p => p.slot === 'head').map(p => p.id);
 export function wearProps(ctx, w, h, faces, cut) {
   const ids = worn(cut), rest = ids.filter(id => !HEADS.includes(id));
@@ -336,11 +336,12 @@ export async function movingPaper(doc, shots, W, onStep) {
     const mine = [0, 1, 2, 3].filter(i => shots[i] === s);
     for (const i of mine) reels[i] = { still: as(s, doc.cuts[i]), reel: [] };
     for (const blob of s.clip ?? []) {
+      let canvas, person;
       try {
-        const canvas = await blobToCanvas(blob, SIDE), f = { canvas, faces: eye ? await eye.still(canvas) : [], person: placed.includes(s) && cutOut?.(canvas) || s.person };
-        for (const i of mine) reels[i].reel.push(as(f, doc.cuts[i]));
-        canvas.width = 0; if (f.person && f.person !== s.person) f.person.width = 0;
-      } catch { /* 못 읽은 장면은 건너뛴다 */ }
+        canvas = await blobToCanvas(blob, SIDE); person = placed.includes(s) && cutOut?.(canvas);
+        const f = { canvas, faces: eye ? await eye.still(canvas) : [], person: person || s.person };
+        mine.map(i => as(f, doc.cuts[i])).forEach((c, k) => reels[mine[k]].reel.push(c));
+      } catch { /* 못 읽은 장면은 건너뛴다 */ } finally { for (const c of [canvas, person]) if (c) c.width = 0; }
       onStep(++seen / total); await breathe();
     }
   }

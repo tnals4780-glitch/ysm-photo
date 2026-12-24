@@ -332,12 +332,6 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => { if (e.code === 'Space' && spaceShot) { spaceShot = false; e.preventDefault(); } });   // 뗄 때 단추가 한 번 더 눌리지 않게
 
 async function startBurst() {
-  try { await shootAll(); } catch (e) {
-    console.warn(e); if (!burst) return;
-    stopBurst(); toast('사진을 담지 못했어요. 다시 찍어 주세요.');
-  }
-}
-async function shootAll() {
   if (burst || snaps || !cam) return;
   sound.unlock();
   if (!retake) clearFull();
@@ -345,17 +339,22 @@ async function shootAll() {
   const run = burst = { now: false };
   $('shoot').classList.add('shooting');
   syncShoot(); fitFinder(); $('now').focus({ preventScroll: true });
-  while (burst === run && (retake || bursted().length < BURST)) {
-    if (!await countdown(run)) return;
-    await capture(run);
+  try {
+    while (burst === run && (retake || bursted().length < BURST)) {
+      if (!await countdown(run)) return;
+      await capture(run);
+      if (burst !== run) return;
+      if (retake) { stopBurst(); return history.back(); }
+      syncShoot();
+      if (bursted().length < BURST) for (let t = 0; t < 700 && !run.now; t += 35) await wait(35);   // 숨 돌리는 사이에도 바로 찍기는 기다리지 않는다
+    }
     if (burst !== run) return;
-    if (retake) { stopBurst(); return history.back(); }
-    syncShoot();
-    if (bursted().length < BURST) await wait(700);
+    await wait(500);
+    if (burst === run) { stopBurst(); go('pick'); }
+  } catch (e) {
+    console.warn(e); if (burst !== run) return;
+    stopBurst(); toast('사진을 담지 못했어요. 다시 찍어 주세요.');
   }
-  if (burst !== run) return;
-  await wait(500);
-  if (burst === run) { stopBurst(); go('pick'); }
 }
 function clearFull() {
   if (bursted().length < BURST) return;
@@ -401,11 +400,13 @@ async function countdown(run) {
     await wait(Math.min(40, Math.max(4, left)));
   }
 }
+let filming = false;
 function keepClip() {
-  if (!cam) return;
+  if (!cam || filming) return;   // 느린 폰에서는 앞 장면을 다 담을 때까지 건너뛴다. 밀리면 단추가 늦게 눌린다
+  filming = true;
   const c = grabFrame(cam.video, 480);   // 꾸밈은 꾸미기에서 입힌다
   if (reel.length >= 12) reel.shift();
-  reel.push(canvasToBlob(c, 'image/jpeg', .85).catch(() => null).finally(() => { c.width = 0; }));
+  reel.push(canvasToBlob(c, 'image/jpeg', .85).catch(() => null).finally(() => { c.width = 0; filming = false; }));
 }
 async function capture(run) {
   run.now = false;
@@ -548,10 +549,12 @@ async function moveOut(file) {
   dialog('사진 저장', [el('img', { src: url, alt: '저장할 사진' }), say], [closeBtn(), again], () => { over = true; link?.close(); URL.revokeObjectURL(url); });
   try {
     const { sendToPhone } = await import('./phone.js');
-    link = await Promise.race([sendToPhone(file, s => { say.textContent = STATE[s] ?? say.textContent; if (s === 'done') saved = true; }), wait(20000).then(() => { throw Error('timeout'); })]);
-    if (over) return link.close();
-    if (openExternal(link.url)) again.hidden = false; else say.textContent = help;
-  } catch { say.textContent = help; }
+    const job = sendToPhone(file, s => { if (over) return; say.textContent = STATE[s] ?? say.textContent; if (s === 'done') saved = true; if (s === 'expired') again.hidden = true; });
+    job.then(l => { if (over) l.close(); }, () => {});   // 창을 닫았거나 시간이 지난 뒤에 이어진 것
+    link = await Promise.race([job, wait(20000)]);
+    if (over) return;
+    if (link && openExternal(link.url)) again.hidden = false; else throw Error('no-link');
+  } catch { over = true; say.textContent = help; }
 }
 $('save').onclick = () => keep(result.file);
 $('share').onclick = async () => {
@@ -629,6 +632,10 @@ const get = location.hash.match(/^#get=([\w-]+)$/);
 at = depth();   // 새로고침해도 뒤로 갈 깊이는 그대로다
 history.replaceState({ screen: get ? 'receive' : 'start', depth: at }, '');
 show(get ? 'receive' : 'start');
-if (get) receive(get[1]);
 // 카카오톡과 라인은 열리자마자 기본 브라우저로 넘긴다. 다른 앱은 막혀 있으면 오류 화면이 떠서, 단추를 눌렀을 때만 보낸다.
-if (env.app === 'kakaotalk' || env.app === 'line' && !location.search.includes('openExternalBrowser')) openExternal(location.href);
+const moving = env.app === 'kakaotalk' || env.app === 'line' && !location.search.includes('openExternalBrowser');
+if (moving) openExternal(location.href);
+if (get && moving) {   // 새로 열린 쪽과 여기서 한꺼번에 받지 않는다
+  $('receive-text').textContent = `${outside}에서 사진을 받아요. 열리지 않았으면 아래 단추를 눌러 주세요.`;
+  $('got-retry').hidden = false; $('got-retry').onclick = () => openExternal(location.href);
+} else if (get) receive(get[1]);
