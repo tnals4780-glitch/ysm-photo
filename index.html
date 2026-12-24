@@ -22,8 +22,8 @@
 <link rel="icon" href="assets/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <link rel="stylesheet" href="vendor/fonts/fonts.css">
-<link rel="stylesheet" href="css-0d14261f/app.css">
-<script type="module" src="js-0d14261f/app.js"></script>
+<link rel="stylesheet" href="css-dfae86c8/app.css">
+<script type="module" src="js-dfae86c8/app.js"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -86,21 +86,19 @@
   <div class="panel shoot-panel" id="shoot-panel">
     <div class="opts">
       <fieldset class="seg shapes" id="shoot-layout"><legend>모양</legend></fieldset>
-      <fieldset class="seg" id="shoot-timer"><legend>타이머</legend></fieldset>
+      <fieldset class="seg" id="shoot-timer"><legend>촬영 시간</legend></fieldset>
     </div>
-    <fieldset class="strip-row" id="shoot-props"><legend>소품</legend><div class="slide"></div></fieldset>
     <label class="cam-pick" id="cam-pick" hidden><span>카메라</span><select id="cam-list" name="camera"></select></label>
     <div class="toggles">
-      <button class="tool" id="live-beauty" type="button" aria-pressed="true"><span>보정</span><i class="sw"></i></button>
       <button class="tool" id="swap-cam" type="button" hidden><svg class="ico" aria-hidden="true"><use href="#i-flip"/></svg><span>카메라 바꾸기</span></button>
       <button class="tool" id="sound" type="button" aria-pressed="true"><svg class="ico" aria-hidden="true"><use href="#i-sound"/></svg><span>소리</span><i class="sw"></i></button>
     </div>
-    <button class="main" id="fire" type="button" disabled><span>촬영 시작</span></button>
+    <div class="row shoot-do"><button class="btn" id="now" type="button">바로 찍기</button><button class="main" id="fire" type="button" disabled><span>촬영 시작</span></button></div>
     <p class="note" id="shoot-note">6장을 이어서 찍고, 그중 네 장을 골라요.</p>
   </div>
   <div class="burst" id="burst" hidden>
     <ol class="taken" id="taken"></ol>
-    <div class="row"><strong id="nth"></strong><button class="btn" id="stop" type="button">그만 찍기</button></div>
+    <div class="row"><strong id="nth"></strong><button class="main" id="now2" type="button"><span>바로 찍기</span></button><button class="btn" id="stop" type="button">그만 찍기</button></div>
   </div>
 </section>
 
@@ -121,10 +119,10 @@
     <button class="tool back" type="button" data-back aria-label="사진 고르기로 돌아가기"><svg class="ico" aria-hidden="true"><use href="#i-back"/></svg></button>
     <h1 class="sr" tabindex="-1">꾸미기</h1>
     <button class="tool" id="undo" type="button" disabled><svg class="ico" aria-hidden="true"><use href="#i-undo"/></svg><span>되돌리기</span></button>
-    <button class="tool" id="zoom" type="button" aria-pressed="false"><span>크게 보기</span></button>
     <button class="main small push" id="finish" type="button"><span>완성하기</span></button>
   </header>
   <div class="stage" id="deco-stage"><div class="paper" id="paper"><canvas id="deco-view" role="img" aria-label="꾸미는 중인 네컷"></canvas></div></div>
+  <div class="cuts" id="cuts"></div>
   <div class="panel">
     <div class="tabs" id="tabs" role="tablist" aria-label="꾸미기 도구"></div>
     <div class="tabbody" id="tabbody" role="tabpanel" tabindex="-1"></div>

@@ -1,4 +1,4 @@
-﻿export const BEAUTY = [   // 슬라이더 정의. 값은 0~100
+export const BEAUTY = [   // 슬라이더 정의. 값은 0~100
   { key: 'skin',  name: '피부결',   def: 40 }, { key: 'tone', name: '피부톤', def: 30 }, { key: 'under', name: '눈밑', def: 30 },
   { key: 'jaw',   name: '턱선',     def: 30 }, { key: 'eyes', name: '눈 크기', def: 25 }, { key: 'spark', name: '눈빛', def: 25 },
   { key: 'lips',  name: '입술',     def: 20 }, { key: 'blush', name: '볼터치', def: 15 } ]
@@ -216,10 +216,8 @@ function warp({vertices,base,nx,ny},group,w,h,b){
 }
 
 function pipeline(gl){
-  const releases=[]
-  function keep(value,del){releases.push(()=>del.call(gl,value));return value}
   function program(v,f){
-    const p=keep(gl.createProgram(),gl.deleteProgram)
+    const p=gl.createProgram()
     for(const [kind,code] of [[gl.VERTEX_SHADER,v],[gl.FRAGMENT_SHADER,f]]){
       const shader=gl.createShader(kind)
       gl.shaderSource(shader,code)
@@ -238,8 +236,7 @@ function pipeline(gl){
     return ()=>{gl.useProgram(p);return uniforms}
   }
   const paint=program(maskVertex,maskFrag),blur=program(vertex,bilateral),compose=program(vertex,finish)
-  function buffer(){return keep(gl.createBuffer(),gl.deleteBuffer)}
-  const quad=buffer(),mesh=buffer(),index=buffer(),regions=buffer()
+  const quad=gl.createBuffer(),mesh=gl.createBuffer(),index=gl.createBuffer(),regions=gl.createBuffer()
   const scratch=new Float32Array(16000)
   gl.bindBuffer(gl.ARRAY_BUFFER,regions)
   gl.bufferData(gl.ARRAY_BUFFER,scratch.byteLength,gl.DYNAMIC_DRAW)
@@ -255,13 +252,13 @@ function pipeline(gl){
   const textures=[],targets=[null]
   for(let i=0;i<6;i++){
     gl.activeTexture(gl.TEXTURE0+i)
-    const tex=keep(gl.createTexture(),gl.deleteTexture)
+    const tex=gl.createTexture()
     textures.push(tex)
     gl.bindTexture(gl.TEXTURE_2D,tex)
     for(const param of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,param,gl.LINEAR)
     for(const param of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,param,gl.CLAMP_TO_EDGE)
     if(i){
-      const fb=keep(gl.createFramebuffer(),gl.deleteFramebuffer)
+      const fb=gl.createFramebuffer()
       targets.push(fb)
       gl.bindFramebuffer(gl.FRAMEBUFFER,fb)
       gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0)
@@ -387,11 +384,11 @@ function pipeline(gl){
     }
     return gl.canvas
   }
-  return {render,dispose(){releases.forEach(fn=>fn())}}
+  return render
 }
 
 export function createBeauty(){
-  const canvas=document.createElement('canvas'),fallback=document.createElement('canvas')
+  const canvas=document.createElement('canvas')
   const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false})
   let engine
   function init(){
@@ -403,19 +400,6 @@ export function createBeauty(){
   init()
   return {
     get ok(){return !!engine&&!gl.isContextLost()},
-    render(source,w,h,faces=[],beauty,color){
-      if(engine&&!gl.isContextLost())return engine.render(source,w,h,faces,beauty,color)
-      if(fallback.width!==w)fallback.width=w
-      if(fallback.height!==h)fallback.height=h
-      fallback.getContext('2d').drawImage(source,0,0,w,h)
-      return fallback
-    },
-    dispose(){
-      canvas.removeEventListener('webglcontextlost',lost)
-      canvas.removeEventListener('webglcontextrestored',init)
-      engine?.dispose()
-      engine=null
-      canvas.width=fallback.width=1
-    }
+    get render(){return engine}
   }
 }
