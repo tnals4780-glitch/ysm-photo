@@ -1,28 +1,38 @@
 import XCTest
 
 final class SavePhoto: XCTestCase {
-    func testSave() {
-        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
-        safari.activate()
-        let spring = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let sheet = XCUIApplication(bundleIdentifier: "com.apple.UIKit.activity.ActivityViewService")
-        let predicate = NSPredicate(format: "label IN %@ OR identifier == %@", ["Save Image", "Save to Photos", "??? ??", "??? ??"], "com.apple.UIKit.activity.SaveToCameraRoll")
-        for _ in 0..<5 {
-            for app in [safari, spring, sheet] where app.state != .notRunning {
-                let item = app.descendants(matching: .any).matching(predicate).firstMatch
-                if item.exists {
-                    item.tap()
-                    sleep(2)
-                    for owner in [spring, safari] {
-                        let allow = owner.buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "Allow Access to All Photos", "Add Photos Only", "Allow Full Access"])).firstMatch
-                        if allow.exists { allow.tap(); break }
-                    }
-                    return
-                }
+    let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+    let spring = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+
+    func find(_ labels: [String]) -> XCUIElement? {
+        for app in [safari, spring] {
+            for query in [app.cells, app.buttons, app.staticTexts] {
+                let item = query.matching(NSPredicate(format: "label IN %@", labels)).firstMatch
+                if item.exists && item.isHittable { return item }
             }
-            safari.swipeUp()
         }
-        print(safari.debugDescription.prefix(12000))
-        XCTFail("Save Image action unavailable")
+        return nil
+    }
+
+    func testSave() {
+        safari.activate()
+        let save = safari.webViews.buttons["사진 저장"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 30), "no save button")
+        save.tap()
+        sleep(4)
+        for _ in 0..<8 {
+            if let item = find(["Save Image"]) {
+                item.tap()
+                sleep(3)
+                find(["Allow", "Add Photos Only", "Allow Full Access", "OK"])?.tap()
+                sleep(3)
+                return
+            }
+            if let more = find(["View More"]) { more.tap() }
+            else if let copy = find(["Copy"]) { copy.swipeUp() }
+            sleep(2)
+        }
+        print(safari.debugDescription)
+        XCTFail("Save Image not found")
     }
 }

@@ -1,32 +1,28 @@
+// 저장된 파일을 맥의 sips로 끝까지 다시 풀어 완성 사진과 견준다.
 import { execFileSync } from 'node:child_process';
-import fs from 'node:fs';
-import path from 'node:path';
-import os from 'node:os';
+import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';
 
-export function savedPhoto(device, out, jpg, say) {
-  const dir = device ? path.join(os.homedir(), 'Library/Developer/CoreSimulator/Devices', device.udid, 'data/Media/DCIM') : path.join(os.homedir(), 'Downloads');
-  const files = () => fs.existsSync(dir) ? fs.readdirSync(dir, {recursive:true}).filter(f => /\.jpe?g$/i.test(f)) : [];
-  const before = new Set(files());
+export function decode(file, out) {   // 전체 크기로 푼 [너비, 높이]
+  const png = path.join(out, 'decoded.png'); execFileSync('sips', ['-s', 'format', 'png', file, '--out', png], { stdio: 'ignore' });
+  const b = fs.readFileSync(png); return [b.readUInt32BE(16), b.readUInt32BE(20)];
+}
+export function samePicture(a, b, out) {   // 줄인 두 그림의 화소 평균 차이 (0~255)
+  const [x, y] = [a, b].map((f, i) => { const t = path.join(out, `small${i}.bmp`); execFileSync('sips', ['-s', 'format', 'bmp', '-z', '360', '120', f, '--out', t], { stdio: 'ignore' }); const d = fs.readFileSync(t); fs.rmSync(t); return d.subarray(d.readUInt32LE(10)); });
+  if (x.length !== y.length) return 255;
+  let s = 0; for (let i = 0; i < x.length; i++) s += Math.abs(x[i] - y[i]); return s / x.length;
+}
+export function savedPhoto(out, jpg, say) {   // 맥 사파리: 저장을 누르기 전에 부르고, 누른 뒤 돌려준 함수를 부른다
+  const dir = path.join(os.homedir(), 'Downloads'), files = () => fs.readdirSync(dir).filter(f => /\.jpe?g$/i.test(f)), before = new Set(files());
   return async () => {
-    if (device) {
-      try { execFileSync('bash', ['check/save-photo.sh', device.udid, out], {timeout:240000, stdio:'inherit'}); }
-      finally { execFileSync('xcrun',['simctl','io',device.udid,'screenshot',path.join(out,'after-save.png')]); }
-    }
-    for (let i = 0; i < 15; i++) {
-      for (const name of files()) {
-        if (before.has(name)) continue;
-        const src = path.join(dir,name);
-        if (!fs.readFileSync(src).equals(jpg)) continue;
-        const png = path.join(out,'decoded.png');
-        execFileSync('sips',['-s','format','png',src,'--out',png]);
-        const buf = fs.readFileSync(png);
-        if (buf.readUInt32BE(16)!==1200 || buf.readUInt32BE(20)!==3600) throw Error('decoded dimensions');
-        fs.copyFileSync(src,path.join(out,'saved.jpg'));
-        say('저장본 검증 성공 ' + (device?'DCIM/':'Downloads/') + name + ' 원본 바이트 일치, PNG 디코딩 1200x3600');
-        return;
+    for (let i = 0; i < 20; i++) {
+      const name = files().find(f => !before.has(f) && fs.readFileSync(path.join(dir, f)).equals(jpg));
+      if (name) {
+        const to = path.join(out, 'saved.jpg'); fs.copyFileSync(path.join(dir, name), to); const size = decode(to, out);
+        if (size.join() !== '1200,3600') throw Error('저장본 크기 ' + size);
+        say(`통과 저장본: Downloads/${name} ${jpg.length}바이트, 완성 사진과 바이트 일치, 다시 푼 크기 ${size.join('x')}`); return;
       }
-      await new Promise(r=>setTimeout(r,1000));
+      await new Promise(r => setTimeout(r, 1000));
     }
-    throw Error('새로 저장한 원본 일치 JPG 없음 ' + files().filter(f=>!before.has(f)).join(','));
+    throw Error('Downloads에 새로 저장한 원본 일치 JPG가 없다: ' + fs.readdirSync(dir).join(','));
   };
 }
