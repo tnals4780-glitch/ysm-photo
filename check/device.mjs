@@ -2,7 +2,7 @@
 import { spawn, execSync } from 'node:child_process';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';
 
-const kind = process.argv[2], out = path.join('out', kind), touch = !kind.startsWith('mac'), ios = kind === 'iphone' || kind === 'ipad', android = kind === 'android' || kind === 'tablet';
+const kind = process.argv[2], out = path.join('out', kind), fox = kind === 'firefox', touch = !fox && !kind.startsWith('mac'), ios = kind === 'iphone' || kind === 'ipad', android = kind === 'android' || kind === 'tablet';
 fs.mkdirSync(out, { recursive: true });
 const lines = [], fails = [], say = t => { console.log(t); lines.push(t); fs.writeFileSync(path.join(out, 'log.txt'), lines.join('\n')); };
 const check = (ok, text) => { say(`${ok ? '통과' : '실패'} [${kind}] ${text}`); if (!ok) fails.push(text); return ok; };
@@ -18,8 +18,8 @@ http.createServer((q, r) => {
 const url = 'http://localhost:8080/';
 
 /* WebDriver */
-const port = 4450, driver = process.env.CHROMEDRIVER || (kind === 'mac-chrome' ? 'chromedriver' : 'safaridriver');
-const proc = driver.includes('chromedriver') ? spawn(driver, [`--port=${port}`], { stdio: 'inherit' }) : spawn(driver, ['-p', String(port)], { stdio: 'inherit' });
+const port = 4450, driver = process.env.CHROMEDRIVER || (fox ? path.join(process.env.GECKOWEBDRIVER ?? '', 'geckodriver') : kind === 'mac-chrome' ? 'chromedriver' : 'safaridriver');
+const proc = driver.includes('chromedriver') || fox ? spawn(driver, [`--port=${port}`], { stdio: fox ? 'ignore' : 'inherit' }) : spawn(driver, ['-p', String(port)], { stdio: 'inherit' });
 proc.on('error', e => say('드라이버 오류 ' + e.message));
 async function call(method, p, body) {
   const r = await fetch(`http://localhost:${port}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
@@ -36,6 +36,7 @@ if (ios) {
   say(sh(`xcrun simctl boot ${device.udid}`)); say(sh(`xcrun simctl bootstatus ${device.udid} -b | tail -1`));
   caps = { browserName: 'Safari', platformName: 'iOS', 'safari:useSimulator': true, 'safari:deviceUDID': device.udid };
 } else if (kind === 'mac-chrome') caps = { browserName: 'chrome', 'goog:chromeOptions': { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--no-first-run'] } };
+else if (fox) caps = { browserName: 'firefox', 'moz:firefoxOptions': { args: ['-headless', '--width=1440', '--height=900'], prefs: { 'media.navigator.streams.fake': true, 'media.navigator.permission.disabled': true } } };
 else if (android) caps = { browserName: 'chrome', 'goog:chromeOptions': { androidPackage: 'com.android.chrome', args: ['--no-first-run', '--disable-fre', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', ...(process.env.NOGL ? ['--disable-3d-apis'] : [])] } };
 
 let sid;
