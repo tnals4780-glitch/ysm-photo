@@ -14,7 +14,7 @@
 
 | 위치 | 내용 |
 |---|---|
-| `index.html`, `css/`, `js/` | 화면과 기능 |
+| `index.html`, `css-…/`, `js-…/` | 화면과 기능. 새 버전을 올릴 때마다 폴더 이름 뒤의 표시가 바뀝니다 |
 | `assets/` | 프레임, 스티커, 소품 그림 (AI로 생성) |
 | `vendor/` | 외부 라이브러리와 글꼴 |
 
@@ -25,5 +25,6 @@
 | MediaPipe Tasks Vision, Face Landmarker 모델 | Apache-2.0 |
 | PeerJS, gifenc, QR Code Generator for JavaScript | MIT |
 | Bagel Fat One, Gaegu, Gowun Batang, 나눔스퀘어라운드 | SIL OFL 1.1 |
+| [libheif-js 1.23.7](https://github.com/catdad-experiments/libheif-js) | LGPL-3.0 |
 
 QR Code는 DENSO WAVE INCORPORATED의 등록상표입니다.
