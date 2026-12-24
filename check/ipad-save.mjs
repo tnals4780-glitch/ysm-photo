@@ -46,7 +46,8 @@ try {
   try { simctl('privacy', device.udid, 'grant', 'photos-add', 'com.apple.mobilesafari'); } catch (e) { say('참고: 사진 권한을 미리 주지 못했다 ' + e.message.slice(0, 160)); }
   const dcim = path.join(os.homedir(), 'Library/Developer/CoreSimulator/Devices', device.udid, 'data/Media/DCIM');
   const files = () => fs.existsSync(dcim) ? fs.readdirSync(dcim, { recursive: true }).filter(f => /\.(jpe?g|heic|png)$/i.test(f)) : [];
-  simctl('openurl', device.udid, 'http://localhost:8080/');
+  // 막 켜진 시뮬레이터는 주소 열기에 답하지 않을 때가 있다
+  for (let i = 1; ; i++) { try { simctl('launch', device.udid, 'com.apple.mobilesafari'); await wait(5000); simctl('openurl', device.udid, 'http://localhost:8080/'); break; } catch (e) { say(`참고: 주소 열기 ${i}번째 실패 ${e.message.slice(0, 200)}`); if (i === 6) throw e; await wait(15000); } }
   for (let i = 0; !got && !failed; i++) { if (i > 180) { simctl('io', device.udid, 'screenshot', path.join(out, 'stuck.png')); throw Error('꾸민 사진이 만들어지지 않았다'); } await wait(1000); }
   if (failed) throw Error('페이지: ' + failed);
   const made = path.join(out, 'result.jpg'); fs.writeFileSync(made, got);
