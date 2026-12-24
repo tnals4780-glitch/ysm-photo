@@ -58,11 +58,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        os: [macos-15, macos-26]
     steps:
       - uses: actions/checkout@v4
       - run: sudo safaridriver --enable; sw_vers; system_profiler SPDisplaysDataType || true
-      - run: node check/device.mjs mac-safari
+      - run: |
+          bad=0
+          for n in 1 2; do node check/device.mjs mac-safari || bad=1; mv out/mac-safari "out/mac-safari-$n"; pkill safaridriver || true; pkill -x Safari || true; sleep 3; done
+          exit $bad
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "safari-${{ matrix.os }}", path: out, retention-days: 7 }

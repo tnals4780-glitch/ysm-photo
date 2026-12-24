@@ -85,6 +85,15 @@ async function open() {
 const errors = async where => { const l = (await js(() => window.errs)).filter(e => !/INFO|XNNPACK|odml|OpenGL|Graph successfully|gl_context|landmark_projection|inference_feedback|Feedback manager|NORM_RECT|unsupported in/i.test(e) && (gl || !/^warn (null|WebGL2 없음)$/.test(e))); check(!l.length, `${where}: 오류 없음 ${l.slice(0, 4).join(' | ').slice(0, fox ? 6000 : 500)}`); };
 let gl = true;   // 이 컴퓨터에서 WebGL2가 정말 도는지. 사이트 코드와 따로 확인한다. 받자마자 끊기는 가상 그래픽도 없는 것으로 본다
 const glWorks = () => js(async () => { const g = document.createElement('canvas').getContext('webgl2'); if (!g) return '없음'; const s = g.createShader(g.VERTEX_SHADER); g.shaderSource(s, '#version 300 es\nvoid main(){gl_Position=vec4(0);}'); g.compileShader(s); const ok = g.getShaderParameter(s, g.COMPILE_STATUS); await new Promise(r => setTimeout(r, 500)); return g.isContextLost() ? '끊김' : ok ? '' : '셰이더 실패 ' + g.getShaderInfoLog(s); });
+// 캔버스를 JPG로 바꾸는 일이 이 기기에서 되는지. 사이트 코드와 따로, 크기와 그리는 방식을 바꿔 가며 본다
+const encodes = async where => say(`  JPG 만들기(${where}): ` + JSON.stringify(await js(async () => {
+  const v = document.querySelector('video'), out = { 영상: v ? v.videoWidth + 'x' + v.videoHeight + ' 준비' + v.readyState : '없음' };
+  for (const [name, w, h, opt, src] of [['영상1920', 1920, 1080, undefined, v], ['영상1920읽기용', 1920, 1080, { willReadFrequently: true }, v], ['영상480', 480, 270, undefined, v], ['빈칸1920', 1920, 1080, undefined, null]]) {
+    let ok = 0, ms = 0; for (let i = 0; i < 4; i++) { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d', opt); if (src) g.drawImage(src, 0, 0, w, h); else g.fillRect(0, 0, 50, 50); const t = performance.now(), b = await new Promise(r => c.toBlob(r, 'image/jpeg', .92)); ms += performance.now() - t; if (b) ok++; c.width = 0; }
+    out[name] = ok + '/4 ' + Math.round(ms / 4) + 'ms';
+  }
+  return out;
+}).catch(e => e.message)));
 const photo = f => fs.readFileSync(path.join('check/photos', f + '.jpg')).toString('base64');
 const grab = async (sel, file) => { const b = await js(async s => { const r = await fetch(document.querySelector(s).src), b = new Uint8Array(await r.arrayBuffer()); let t = ''; for (let i = 0; i < b.length; i += 32768) t += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(t); }, sel), buf = Buffer.from(b, 'base64'); fs.writeFileSync(path.join(out, file), buf); return buf; };
 const jpeg = b => b[0] === 0xFF && b[1] === 0xD8 && b.at(-2) === 0xFF && b.at(-1) === 0xD9;
@@ -102,7 +111,7 @@ try {
     await js(async b => { const i = new Image(); i.src = 'data:image/jpeg;base64,' + b; await i.decode(); const c = document.createElement('canvas'); c.width = 1440; c.height = 1080; const g = c.getContext('2d'); let t = 0; const paint = () => { t++; const m = Math.sin(t / 6) * 30; g.drawImage(i, m - 30, -20, 1500, 1125); }; paint(); setInterval(paint, 60); navigator.mediaDevices.getUserMedia = async () => c.captureStream(20); }, photo('group'));
     await tap('#retry'); await until(() => !document.getElementById('fire').disabled, 20000, '대신 넣은 영상');
   }
-  await wait(1800); await shot('shoot'); await load('촬영 화면'); check(!await js(() => !!document.querySelector('#shoot-props, #live-beauty')), '촬영 화면에 꾸미기가 없다');
+  await wait(1800); await shot('shoot'); await load('촬영 화면'); if (kind === 'mac-safari') await encodes('촬영 전'); check(!await js(() => !!document.querySelector('#shoot-props, #live-beauty')), '촬영 화면에 꾸미기가 없다');
   await js(() => { [...document.querySelectorAll('#shoot-timer label')].find(l => /10초/.test(l.textContent)).querySelector('input').click(); }); await tap('#fire'); await wait(1300); await shot('count');
   const now = await seen('#now2') ? '#now2' : '#now'; check(await seen(now), '세는 중에 바로 찍기가 보인다');
   const t0 = Date.now(); for (let i = 1; i <= 6 && !await seen('#pick'); i++) { const a = Date.now(); await tap(now); const b = Date.now(); await until(k => document.querySelectorAll('#taken img').length >= k || !document.getElementById('pick').hidden, 30000, i + '번째 사진', i); say(`  ${i}번째: 누르기 ${b - a}ms, 담기 ${Date.now() - b}ms`); }
@@ -175,6 +184,6 @@ try {
     let file; for (let i = 0; i < 10 && !file; i++) { await wait(1000); if (android) { const l = sh('adb shell ls -l /sdcard/Download/'); if (/\.jpg/.test(l) && !/crdownload/.test(l)) { say(l); sh(`adb pull /sdcard/Download/. ${out}`); file = fs.readdirSync(out).filter(f => /YSM.*\.jpg$/i.test(f)).map(f => path.join(out, f))[0]; } } else { const d = path.join(os.homedir(), 'Downloads'); file = fs.readdirSync(d).filter(f => /\.jpe?g$/i.test(f)).map(f => path.join(d, f))[0]; } }
     if (check(!!file, '저장한 파일이 있다 ' + (file ? path.basename(file) : sh('ls -la ~/Downloads | tail -5')))) { const s = fs.readFileSync(file); check(jpeg(s) && s.length === jpg.length, `저장한 파일이 온전한 JPG다 ${(s.length / 1e6).toFixed(1)}MB`); }
   }
-} catch (e) { check(false, '중단: ' + e.message.slice(0, 400)); await shot('stopped'); await errors('멈춘 자리').catch(() => {}); if (ios) sh(`xcrun simctl io ${device.udid} screenshot ${path.join(out, 'stopped-device.png')}`); }
+} catch (e) { check(false, '중단: ' + e.message.slice(0, 400)); await shot('stopped'); if (kind === 'mac-safari') { await encodes('멈춘 뒤').catch(() => {}); say('멈춘 뒤 WebGL2 ' + (await glWorks().catch(e => e.message) || '정상') + ', 안내 ' + await js(() => document.getElementById('toast').textContent).catch(() => '')); } await errors('멈춘 자리').catch(() => {}); if (ios) sh(`xcrun simctl io ${device.udid} screenshot ${path.join(out, 'stopped-device.png')}`); }
 say(fails.length ? `\n실패 ${fails.length}개` : '\n모두 통과');
 await Promise.race([S('DELETE', '').catch(() => {}), wait(5000)]); proc.kill(); process.exit(fails.length ? 1 : 0);
