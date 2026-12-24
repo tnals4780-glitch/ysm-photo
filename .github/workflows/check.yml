@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: iphone18, os: macos-15-intel, list: 'iphone:18' }
-          - { name: ipad18, os: macos-15-intel, list: 'ipad:18' }
+          - { name: iphone18, os: macos-15, list: 'iphone:18' }
+          - { name: ipad18, os: macos-15, list: 'ipad:18' }
           - { name: iphone26, os: macos-26, list: 'iphone:26' }
           - { name: ipad26, os: macos-26, list: 'ipad:26' }
           - { name: intel-safari, os: macos-15-intel, list: 'mac-safari:' }
