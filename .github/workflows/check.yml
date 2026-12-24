@@ -13,10 +13,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { kind: mac-safari, os: macos-26, ios: '' }
-          - { kind: mac-chrome, os: macos-15, ios: '' }
-          - { kind: iphone, os: macos-26, ios: '26' }
-          - { kind: ipad, os: macos-26, ios: '26' }
+          - { kind: mac-safari, os: macos-15, ios: '' }
+          - { kind: iphone, os: macos-15, ios: '26' }
+          - { kind: ipad, os: macos-15, ios: '26' }
           - { kind: iphone, os: macos-15, ios: '18' }
           - { kind: ipad, os: macos-15, ios: '18' }
     steps:

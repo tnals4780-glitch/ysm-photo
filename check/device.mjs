@@ -51,10 +51,14 @@ let n = 0; const shot = async name => { try { fs.writeFileSync(path.join(out, `$
 const seen = sel => js(s => { const e = document.querySelector(s); return !!e && !e.closest('[hidden]') && e.getClientRects().length > 0; }, sel);
 async function tap(sel) {   // 진짜 누르기. 안 되면 까닭을 남기고 스크립트로 누른다
   const [[, id]] = Object.entries(await S('POST', '/element', { using: 'css selector', value: sel })), t = Date.now();
-  await js(s => { window.hit = 0; document.querySelector(s).addEventListener('click', () => { window.hit = 1; }, { once: true, capture: true }); }, sel);
+  await js(s => {
+    if (!window.ev) { window.ev = []; for (const k of ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'click', 'contextmenu', 'gesturestart']) document.addEventListener(k, e => { if (ev.length < 60) ev.push(k + '@' + Math.round(performance.now() - window.ev0) + (e.target.id ? '#' + e.target.id : '')); }, { capture: true, passive: true }); }
+    window.ev.length = 0; window.ev0 = performance.now();
+    window.hit = 0; document.querySelector(s).addEventListener('click', () => { window.hit = 1; }, { once: true, capture: true });
+  }, sel);
   try { await S('POST', `/element/${id}/click`, {}); } catch (e) { say(`참고: ${sel} 누르기 대신 스크립트 (${e.message.slice(0, 140)})`); await js(s => document.querySelector(s)?.click(), sel); }
   for (let i = 0; i < 12 && !await js(() => window.hit); i++) await wait(250);
-  if (!await js(() => window.hit)) { say(`참고: ${sel} 눌렀지만 단추가 받지 못했다. 선택된 글자 "${await js(() => String(getSelection()))}". 스크립트로 누른다`); await js(s => document.querySelector(s)?.click(), sel); }
+  if (!await js(() => window.hit)) { say(`참고: ${sel} 눌렀지만 단추가 받지 못했다. 들어온 신호 ${await js(() => ev.join(' ') || '없음')}. 스크립트로 누른다`); await js(s => document.querySelector(s)?.click(), sel); }
   if (Date.now() - t > 4000) say(`  (${sel} 누르는 데 ${((Date.now() - t) / 1000).toFixed(1)}초)`);
 }
 const label = (sel, text) => js((s, t) => { const e = [...document.querySelectorAll(s)].find(x => x.textContent.trim() === t || x.getAttribute('aria-label') === t); if (!e) throw Error('없음: ' + t); e.dataset.pick = Date.now(); document.querySelectorAll('[data-pick]').forEach(x => { if (x !== e) delete x.dataset.pick; }); }, sel, text).then(() => tap('[data-pick]'));
@@ -92,7 +96,7 @@ try {
   await js(() => { [...document.querySelectorAll('#shoot-timer label')].find(l => /10초/.test(l.textContent)).querySelector('input').click(); }); await tap('#fire'); await wait(1300); await shot('count');
   const now = await seen('#now2') ? '#now2' : '#now'; check(await seen(now), '세는 중에 바로 찍기가 보인다');
   const t0 = Date.now(); for (let i = 1; i <= 6 && !await seen('#pick'); i++) { const a = Date.now(); await tap(now); const b = Date.now(); await until(k => document.querySelectorAll('#taken img').length >= k || !document.getElementById('pick').hidden, 30000, i + '번째 사진', i); say(`  ${i}번째: 누르기 ${b - a}ms, 담기 ${Date.now() - b}ms`); }
-  await until(() => !document.getElementById('pick').hidden, 20000, '고르기'); check(await js(() => document.querySelectorAll('.shot').length) === 6, `바로 찍기로 여섯 장 (${((Date.now() - t0) / 1000).toFixed(1)}초, 세었으면 60초)`); await shot('pick');
+  await until(() => !document.getElementById('pick').hidden, 20000, '고르기'); check(await js(() => document.querySelectorAll('.shot').length) === 6, `바로 찍기로 여섯 장 (${((Date.now() - t0) / 1000).toFixed(1)}초, 세었으면 60초)`); await wait(1500); await shot('pick');
   say('> 꾸미기로'); await tap('#to-deco'); await wait(1500); say('> 완성하기'); await tap('#finish'); await until(() => !document.getElementById('result').hidden, 90000, '완성'); await wait(1500);
   if (check(await seen('#gif'), '움직이는 네컷 단추가 있다')) {
     await tap('#gif'); const ms = await until(() => document.querySelector('#dlg img')?.naturalWidth > 0, 140000, '움직이는 네컷'), g = await grab('#dlg img', 'moving.gif'); await shot('gif');
@@ -103,7 +107,7 @@ try {
   /* ---- 2. 사진을 불러와 꾸미고 저장 ---- */
   await S('POST', '/execute/sync', { script: 'window.onbeforeunload = null;', args: [] }); await open();
   await js((...l) => { const d = new DataTransfer(); l.forEach((b, i) => { const s = atob(b), u = new Uint8Array(s.length); for (let k = 0; k < s.length; k++) u[k] = s.charCodeAt(k); d.items.add(new File([u], `p${i}.jpg`, { type: 'image/jpeg' })); }); const f = document.getElementById('files'); f.files = d.files; f.dispatchEvent(new Event('change', { bubbles: true })); }, photo('group'), photo('front'), photo('glasses'), photo('front'));
-  await until(() => !document.getElementById('pick').hidden && document.querySelectorAll('.shot').length === 4, 30000, '사진 불러오기'); await tap('#to-deco'); await wait(1200); await shot('deco');
+  await until(() => !document.getElementById('pick').hidden && document.querySelectorAll('.shot').length === 4, 30000, '사진 불러오기'); await tap('#to-deco'); await wait(2500); await shot('deco');
   const gl = await js(() => !!document.createElement('canvas').getContext('webgl2')); say('> 보정, WebGL2 ' + gl); await tap('#tab-beauty');
   if (gl) {
     const face = await until(() => document.querySelector('.facenote')?.hidden, 100000, '얼굴 찾기'); check(true, `얼굴을 찾았다 (${(face / 1000).toFixed(1)}초)`);
@@ -117,7 +121,7 @@ try {
   if (none) { await js(() => document.querySelector('#tabbody .opt').click()); await wait(900); check(diff(scene, await pixels()) < .2, '없음을 누르면 소품이 빠진다'); await label('#tabbody .opt', '산타 모자'); }
   await tap('#tab-stickers'); await label('#tabbody .opt', '눈사람'); await until(() => !!document.querySelector('.stk.on'), 8000, '스티커'); await wait(500);
   const box = () => js(() => { const r = document.querySelector('.stk.on').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }), a = await box(), b = { x: a.x + (await js(() => innerWidth / 2) > a.x ? 70 : -70), y: a.y - 50 };
-  await drag(a, b); await wait(400); const c = await box(); check(Math.hypot(c.x - b.x, c.y - b.y) < 6, `스티커가 손을 따라온다 (${Math.round(c.x - a.x)}, ${Math.round(c.y - a.y)})`);
+  await js(() => { ev.length = 0; ev0 = performance.now(); }); await drag(a, b); await wait(400); if (ios) say(sh(`xcrun simctl io ${device.udid} screenshot ${path.join(out, 'drag-device.png')}`).slice(0, 100)); const c = await box(); check(Math.hypot(c.x - b.x, c.y - b.y) < 6, `스티커가 손을 따라온다 (${Math.round(c.x - a.x)}, ${Math.round(c.y - a.y)}) ${Math.hypot(c.x - b.x, c.y - b.y) < 6 ? '' : await js(() => ev.join(' ') || '신호 없음')}`);
   await label('#tabbody .opt', '트리'); await wait(700); const a2 = await box(), b2 = { x: a2.x, y: a2.y - 60 }; await drag(a2, b2); await wait(400); const c2 = await box(); check(Math.hypot(c2.x - b2.x, c2.y - b2.y) < 6, '두 번째 스티커도 따라온다'); await shot('stickers');
   await tap('#tab-draw'); await wait(300); const mid = await js(() => { const r = document.getElementById('paper').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height * .2, w: r.width }; }), dry = await pixels(); await drag({ x: mid.x - mid.w * .25, y: mid.y }, { x: mid.x + mid.w * .25, y: mid.y + 30 }); await wait(400); check(diff(dry, await pixels()) > .05, '그림이 그려진다');
   if (await seen('#zoom-in')) {

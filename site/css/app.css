@@ -9,9 +9,12 @@
 html { background: var(--pine); color-scheme: light; -webkit-text-size-adjust: 100%; }
 body { min-height: 100dvh; background: var(--pine) url(../assets/ui/felt.webp) 0 0 / 420px; color: var(--snow);
   font: 700 16px/1.5 var(--body); word-break: keep-all; -webkit-tap-highlight-color: transparent; overscroll-behavior-y: none; }
+/* 아이폰에서 조금 길게 누르면 글자가 선택되거나 그림 메뉴가 떠서 단추가 안 눌린다. 완성 사진은 길게 눌러 저장할 수 있게 둔다 */
+body { -webkit-user-select: none; user-select: none; }
+input { -webkit-user-select: text; user-select: text; }
+button, label { -webkit-touch-callout: none; }
 button, input { font: inherit; color: inherit; }
 button { border: 0; background: none; cursor: pointer; touch-action: manipulation; }
-button, label { -webkit-user-select: none; user-select: none; }   /* 아이폰에서 단추를 조금 길게 누르면 글자가 선택되고 단추는 안 눌린다 */
 h1, h2 { font: 400 28px/1.2 var(--puff); text-wrap: balance; }
 h1:focus { outline: none; }
 p { text-wrap: balance; }
@@ -203,7 +206,7 @@ canvas, img { display: block; }
 
 /* ---- 꾸미기 ---- */
 .deco { grid-template-rows: auto minmax(0, 1fr) auto auto; }
-.deco .stage { overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+.deco .stage { overflow: hidden; touch-action: none; -webkit-touch-callout: none; }
 .paper { position: relative; flex: none; overflow: hidden; overflow: clip; }   /* 스티커 테두리가 종이 밖으로 새지 않게. clip은 초점이 가도 밀리지 않는다 */
 /* 누르는 자리는 44px, 보이는 띠는 32px */
 .zoom { position: absolute; right: 6px; bottom: 0; display: flex; transition: opacity .15s; }
@@ -273,7 +276,7 @@ input[type=text] { min-height: 48px; width: 100%; border: 2px solid #6F857E; bor
 .dots .opt i { width: 28px; height: 28px; border-radius: 50%; border: 1px solid rgb(16 38 31 / .35); }
 .dots .opt[aria-pressed=true]::after { border-radius: 50%; inset: 1px; }
 .nibs .opt i { border-radius: 50%; background: var(--ink); }
-.hold { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; }
+.hold { touch-action: none; }
 @media (max-width: 899px) and (min-height: 521px) and (max-height: 700px), (max-width: 899px) and (max-height: 520px) and (orientation: portrait) { .tabbody { height: 208px; } }
 @media (orientation: landscape) and (min-width: 900px), (orientation: landscape) and (max-height: 520px) {
   .work.deco .panel { padding: 0; overflow: hidden; }
