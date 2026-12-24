@@ -6,6 +6,7 @@ permissions:
   contents: read
 jobs:
   mac:
+    if: contains(github.event.head_commit.message, 'mac')
     runs-on: macos-latest
     timeout-minutes: 25
     strategy:
@@ -17,6 +18,37 @@ jobs:
       - run: sudo safaridriver --enable
       - run: sw_vers; system_profiler SPDisplaysDataType | grep -i resolution || true; which chromedriver || true
       - run: node check/device.mjs ${{ matrix.kind }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.kind }}
+          path: out
+  android:
+    if: contains(github.event.head_commit.message, 'android')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kind: android, profile: pixel_7 }
+          - { kind: tablet, profile: pixel_tablet }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: ${{ matrix.profile }}
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
+          script: bash check/android.sh ${{ matrix.kind }}
       - if: always()
         uses: actions/upload-artifact@v4
         with:

@@ -36,7 +36,7 @@ if (ios) {
   say(sh(`xcrun simctl boot ${device.udid}`)); say(sh(`xcrun simctl bootstatus ${device.udid} -b | tail -1`));
   caps = { browserName: 'Safari', platformName: 'iOS', 'safari:useSimulator': true, 'safari:deviceUDID': device.udid };
 } else if (kind === 'mac-chrome') caps = { browserName: 'chrome', 'goog:chromeOptions': { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--no-first-run'] } };
-else if (android) caps = { browserName: 'chrome', 'goog:chromeOptions': { androidPackage: 'com.android.chrome', args: ['--no-first-run', '--disable-fre'] } };
+else if (android) caps = { browserName: 'chrome', 'goog:chromeOptions': { androidPackage: 'com.android.chrome', args: ['--no-first-run', '--disable-fre', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } };
 
 let sid;
 for (let i = 0; !sid; i++) { await wait(3000); try { const s = await call('POST', '/session', { capabilities: { alwaysMatch: caps } }); sid = s.sessionId; say(`브라우저 ${s.capabilities.browserName} ${s.capabilities.browserVersion} ${s.capabilities.platformName ?? ''}`); } catch (e) { say('연결 다시: ' + e.message.slice(0, 200)); if (i > 8) { say('실패 브라우저를 열지 못했다'); process.exit(1); } } }
