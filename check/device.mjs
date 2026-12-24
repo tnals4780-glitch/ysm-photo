@@ -154,9 +154,11 @@ try {
   const jpg = await grab('#photo', 'result.jpg'), size = await js(() => [document.getElementById('photo').naturalWidth, document.getElementById('photo').naturalHeight]); check(jpeg(jpg) && size.join() === '1200,3600', `완성 사진 ${size} ${(jpg.length / 1e6).toFixed(1)}MB (${(made / 1000).toFixed(1)}초)`);
   await errors('꾸미기와 완성');
   /* ---- 3. 저장 ---- */
+  const verify = ['mac-safari','ipad'].includes(kind) ? (await import('./saved.mjs')).savedPhoto(device, out, jpg, say) : null;
   await tap('#save'); await wait(ios ? 4000 : 3500); say('저장 뒤 안내: ' + await js(() => document.getElementById('toast').textContent + ' / ' + document.getElementById('save-note').textContent).catch(e => e.message.slice(0, 100)));
   if (ios) {
     say(sh(`xcrun simctl io ${device.udid} screenshot ${path.join(out, 'share-sheet.png')}`).slice(0, 200));
+    if (verify) await verify();
     say(fails.length ? '여기까지 실패 ' + fails.length + '개' : '여기까지 모두 통과');
     const limit = p => Promise.race([p, wait(45000).then(() => { throw Error('드라이버가 답하지 않는다'); })]);   // 덤: 드라이버의 진짜 손가락
     try {
@@ -167,6 +169,7 @@ try {
     say(sh(`xcrun simctl io ${device.udid} screenshot ${path.join(out, 'real-drag.png')}`).slice(0, 200));
   }
   else {
+    if (verify) await verify();
     let file; for (let i = 0; i < 10 && !file; i++) { await wait(1000); if (android) { const l = sh('adb shell ls -l /sdcard/Download/'); if (/\.jpg/.test(l) && !/crdownload/.test(l)) { say(l); sh(`adb pull /sdcard/Download/. ${out}`); file = fs.readdirSync(out).filter(f => /YSM.*\.jpg$/i.test(f)).map(f => path.join(out, f))[0]; } } else { const d = path.join(os.homedir(), 'Downloads'); file = fs.readdirSync(d).filter(f => /\.jpe?g$/i.test(f)).map(f => path.join(d, f))[0]; } }
     if (check(!!file, '저장한 파일이 있다 ' + (file ? path.basename(file) : sh('ls -la ~/Downloads | tail -5')))) { const s = fs.readFileSync(file); check(jpeg(s) && s.length === jpg.length, `저장한 파일이 온전한 JPG다 ${(s.length / 1e6).toFixed(1)}MB`); }
   }
