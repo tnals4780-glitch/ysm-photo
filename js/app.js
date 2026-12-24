@@ -1,0 +1,578 @@
+// 화면 흐름과 상태. 시작 → 촬영 → 고르기 → 꾸미기 → 결과를 history에 쌓는다.
+import { LAYOUTS } from './frames.js';
+import { PROPS, preloadProps } from './props.js';
+import { openCamera, closeCamera, listCameras, grabFrame, canvasToBlob, blobToCanvas } from './camera.js';
+import * as sound from './sound.js';
+import { detect, openExternal } from './inapp.js';
+import { isTouchDevice, canShareFile, shareFile, downloadBlob, shareLink, qrCanvas, printImage } from './save.js';
+import { wide, el, icon, newDoc, prepare, drawPaper, slack, wearProps, findFaces, beautyEngine, composeFinal, movingPaper } from './compose.js';
+import { createEditor } from './decorate.js';
+
+const $ = id => document.getElementById(id);
+const BURST = 6, MAX_SHOTS = 12;
+const env = detect(), touch = isTouchDevice(), siteUrl = location.href.split('#')[0];
+const wait = ms => new Promise(ok => setTimeout(ok, ms));
+
+// shots: { id, blob, url, mirror(보일 때 반전할지), clip(움직이는 네컷용), canvas·faces(꾸미기에서 채움) }
+let shots = [], picks = [], doc = newDoc(), result = null, saved = false, nextId = 1;
+let timer = 3, retake = null, screen = '';
+
+/* ---- 화면 전환 ---- */
+const can = {
+  start: () => true, shoot: () => true, receive: () => true,
+  pick: () => shots.length > 0, decorate: () => pickedEnough(), result: () => freshResult(),
+};
+const enter = { start: enterStart, shoot: enterShoot, pick: enterPick, decorate: enterDecorate, result: enterResult };
+const leave = { shoot: leaveShoot, decorate: () => editor.close(), result: dropGif };
+
+// 결과는 그때의 사진과 꾸민 내용으로만 유효하다. 하나라도 바뀌면 버린다.
+const recipe = () => JSON.stringify([picks.map(id => [id, shots.find(s => s.id === id)?.rev]), doc]);
+function freshResult() { if (result && result.recipe !== recipe()) dropResult(); return !!result; }
+const lostRetake = state => state?.retake && !shots.some(s => s.id === state.retake);
+
+function show(name) {
+  if (!can[name]?.()) name = 'start';
+  if ($('dlg').open) $('dlg').close();
+  if (screen) leave[screen]?.();
+  screen = name;
+  for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== name;
+  scrollTo(0, 0);
+  enter[name]?.();
+  if (document.activeElement === document.body) $(name).querySelector('h1').focus({ preventScroll: true });
+}
+const depth = () => history.state?.depth ?? 0;
+let at = 0, staying = false, era = 0;   // era: 새로 찍기마다 늘어 늦게 끝난 앞사람 작업을 버린다
+function go(name, more) { history.pushState({ ...more, screen: name, depth: at = depth() + 1 }, ''); document.activeElement?.blur(); show(name); }
+addEventListener('popstate', e => {
+  if (location.hash.startsWith('#get=') && screen !== 'receive') return location.reload();
+  const to = e.state?.depth ?? 0, stay = () => { staying = true; history.go(at - to); };
+  if (staying) { staying = false; at = to; return; }
+  if ($('dlg').open && to < at) { $('dlg').close(); return stay(); }   // 창이 떠 있으면 뒤로 가기는 창만 닫는다
+  let name = e.state?.screen ?? 'start';
+  if (name === 'shoot' && lostRetake(e.state) && shots.length) { name = 'pick'; history.replaceState({ screen: name, depth: to }, ''); }
+  if (to > at && (!can[name]?.() || name === 'shoot' && lostRetake(e.state))) return stay();   // 갈 수 없는 앞 화면이면 제자리에 둔다
+  if (name === 'start' && shots.length) { stopBurst(); stay(); return askLeave(); }
+  at = to; document.activeElement?.blur(); show(name);
+});
+// 다음 사람에게 앞사람 사진이 보이지 않게, 시작 화면은 사진을 지워야만 갈 수 있다
+function askLeave() {
+  dialog('처음으로 돌아갈까요?', [el('p', {}, '찍은 사진과 꾸민 내용을 모두 지워요.')], [closeBtn('그대로 두기'), btn('지우고 처음으로', () => { $('dlg').close(); reset(); }, true)]);
+}
+for (const b of document.querySelectorAll('[data-back]')) b.onclick = () => history.back();
+addEventListener('beforeunload', e => { if (shots.length && !saved) e.preventDefault(); });
+
+/* ---- 알림과 창 ---- */
+let toastTimer;
+function toast(text) {
+  clearTimeout(toastTimer); ($('dlg').open ? $('dlg') : document.body).append($('toast')); $('toast').textContent = text; $('toast').classList.add('on');
+  toastTimer = setTimeout(() => $('toast').classList.remove('on'), Math.max(3200, text.length * 110));
+}
+function dialog(title, body, buttons, onClose) {
+  const d = $('dlg');
+  $('dlg-title').textContent = title; $('dlg-body').replaceChildren(...body); $('dlg-foot').replaceChildren(...buttons);
+  d.onclose = () => { d.onclose = null; onClose?.(); };
+  d.showModal(); return d;
+}
+const btn = (text, onclick, main) => el('button', { type: 'button', className: main ? 'main small' : 'btn', onclick }, el('span', {}, text));
+const closeBtn = (text = '닫기') => btn(text, () => $('dlg').close());
+async function copyAddress() {
+  const r = await shareLink(siteUrl, 'YSM사진관 크리스마스 에디션');
+  if (r === 'copied') toast('주소를 복사했어요. 대화창에 붙여 넣어 주세요.');
+  if (r === 'failed') toast(`주소를 복사하지 못했어요. 직접 적어 주세요: ${siteUrl}`);
+}
+
+/* ---- 시작 ---- */
+$('go-shoot').onclick = () => { sound.unlock(); if (navigator.connection?.saveData) findFaces().catch(() => {}); go('shoot'); };
+$('go-files').onclick = $('add-files').onclick = $('trouble-files').onclick = () => $('files').click();
+$('go-share').onclick = copyAddress;
+let dressed = false;
+function enterStart() {
+  if (dressed) return;
+  dressed = true;
+  if (env.app) {
+    $('inapp').hidden = false;
+    const name = env.os === 'ios' ? '사파리' : '크롬';
+    $('inapp-text').textContent = `지금 앱 안에서는 카메라나 저장이 막힐 수 있어요. ${name}에서 열면 잘 돼요.`;
+    $('inapp-open').textContent = `${name}로 열기`.replace('크롬로', '크롬으로');
+    $('inapp-open').onclick = () => { if (!openExternal(siteUrl)) toast('이 앱에서는 바로 열 수 없어요. 주소를 복사해 사파리에 붙여 넣어 주세요.'); };
+    $('inapp-copy').onclick = async () => {
+      try { await navigator.clipboard.writeText(siteUrl); toast('주소를 복사했어요.'); } catch { copyAddress(); }
+    };
+  }
+  dressWide(); wide.addEventListener('change', dressWide);
+  if (!navigator.connection?.saveData) (window.requestIdleCallback ?? (f => setTimeout(f, 1200)))(() => findFaces().catch(() => {}), { timeout: 4000 });
+}
+function dressWide() {
+  if (!wide.matches || $('start-qr').childElementCount) return;
+  $('start-qr').append(qrCanvas(siteUrl, 192)); hangSample();
+}
+// 부스 옆에 거는 견본. 펠트 인형 사진을 실제 합성으로 만든다.
+async function hangSample() {
+  const demo = { ...newDoc(), date: false }, pics = [1, 2, 3, 4].map(n => {
+    const img = new Image(); img.src = `assets/ui/scene-${n}.webp`; return img.decode().then(() => ({ img }), () => null);
+  });
+  const [cuts] = await Promise.all([Promise.all(pics), prepare(demo, true)]);
+  const c = $('sample'); c.width = 360; c.height = 1080;
+  drawPaper(c.getContext('2d'), 360, demo, i => cuts[i], true);
+}
+
+/* ---- 사진 불러오기 ---- */
+$('files').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = '';
+  if (!files.length) return;
+  const room = MAX_SHOTS - shots.length, bad = [];
+  toast('사진을 불러오는 중이에요.');
+  let added = 0;
+  const mine = era;
+  for (const f of files.slice(0, room)) {
+    try {
+      const c = await blobToCanvas(f), blob = await canvasToBlob(c); c.width = 0;
+      if (mine !== era) return;   // 지운 뒤에 끝난 읽기는 버린다
+      addShot(blob, false); added++;
+    } catch { bad.push(f.name); }
+  }
+  if (mine !== era) return;
+  const says = [];
+  if (bad.length) says.push(`${bad.join(', ')} 파일은 읽지 못했어요. JPG나 PNG 사진으로 골라 주세요.`);
+  if (files.length > room) says.push(`사진은 최대 ${MAX_SHOTS}장까지 담을 수 있어요.`);
+  if (says.length) toast(says.join(' ')); else $('toast').classList.remove('on');
+  if (!added) return;
+  if (screen === 'pick') enterPick(); else go('pick');
+};
+function addShot(blob, mirror, clip) {
+  const s = { id: nextId++, blob, url: URL.createObjectURL(blob), mirror, clip };
+  shots.push(s); saved = false;
+  if (picks.length < 4) picks.push(s.id);
+  return s;
+}
+function dropShot(s) { URL.revokeObjectURL(s.url); if (s.canvas) s.canvas.width = 0; }
+
+/* ---- 촬영 ---- */
+const view = $('view'), vctx = view.getContext('2d');
+let cam = null, camTry = 0, faces = [], detector = null, liveBeauty = true, raf = 0, burst = null, reel = [], facing = 'user', camId;
+let beat = null;   // 미리보기 속도 기록
+
+for (const [id, L] of Object.entries(LAYOUTS)) $('shoot-layout').append(radio('layout', id, id === doc.layout, shapeOf(L), L.name, () => { doc.layout = id; fitFinder(); }));
+for (const n of [3, 5, 10]) $('shoot-timer').append(radio('timer', n, n === timer, el('span', {}, `${n}초`), null, () => { timer = n; }));
+function radio(name, value, checked, face, label, onpick) {
+  return el('label', {}, el('input', { type: 'radio', name, value, checked, 'aria-label': label, onchange: onpick }), face);
+}
+function shapeOf(L) {
+  const box = el('span', { className: 'shape' }); box.style.aspectRatio = `${L.w} / ${L.h}`;
+  for (const c of L.cuts) {
+    const i = el('i'); i.style.cssText = `left:${c.x / L.w * 100}%;top:${c.y / L.h * 100}%;width:${c.w / L.w * 100}%;height:${c.h / L.h * 100}%`;
+    box.append(i);
+  }
+  return box;
+}
+const propButtons = [null, ...PROPS].map(p => {
+  const b = el('button', { type: 'button', className: 'opt', 'aria-label': p?.name ?? '소품 없음', title: p?.name }, p ? el('img', { className: 'pic', alt: '', loading: 'lazy', src: p.src, onerror() { this.classList.add('gone'); } }) : '없음');
+  b.onclick = () => {
+    for (const k in doc.props) doc.props[k] = null;
+    doc.mix = false;
+    if (p) { doc.props[p.slot] = p.id; preloadProps([p.id]); }
+    syncProps();
+  };
+  b.prop = p; return b;
+});
+document.querySelector('#shoot-props .slide').append(...propButtons);
+function syncProps() {
+  const on = Object.values(doc.props).filter(Boolean);
+  for (const b of propButtons) b.setAttribute('aria-pressed', String(b.prop ? on.includes(b.prop.id) : !on.length && !doc.mix));
+}
+$('live-beauty').onclick = () => { liveBeauty = !liveBeauty; doc.level = liveBeauty ? 'natural' : 'off'; beat = null; syncToggles(); };
+$('sound').onclick = () => { sound.setMuted(!sound.isMuted()); syncToggles(); if (!sound.isMuted()) sound.tick(); };
+function syncToggles() {
+  $('live-beauty').setAttribute('aria-pressed', String(liveBeauty));
+  $('sound').setAttribute('aria-pressed', String(!sound.isMuted()));
+  $('sound').querySelector('use').setAttribute('href', sound.isMuted() ? '#i-mute' : '#i-sound');
+}
+$('swap-cam').onclick = async () => {
+  if (touch) { facing = facing === 'user' ? 'environment' : 'user'; camId = undefined; }
+  else { const mine = camTry, all = await listCameras(); if (mine !== camTry || screen !== 'shoot' || burst) return; const i = all.findIndex(c => c.deviceId === cam?.deviceId); camId = all[(i + 1) % all.length]?.deviceId; }
+  startCamera();
+};
+
+function enterShoot() {
+  retake = history.state?.retake ?? null;
+  $('drape').className = 'drape'; $('trouble').hidden = true;
+  for (const r of document.getElementsByName('layout')) r.checked = r.value === doc.layout;
+  liveBeauty = doc.level !== 'off';
+  syncProps(); syncToggles(); syncShoot(); fitFinder(); startCamera();
+}
+function leaveShoot() { stopBurst(); shutCamera(); retake = null; }
+function shutCamera() { camTry++; cancelAnimationFrame(raf); if (cam) { cam.onLost = null; closeCamera(cam); cam = null; } faces = []; }
+
+const TROUBLE = {
+  denied: ['카메라가 막혀 있어요', () => env.os === 'ios' ? '설정 > 앱 > Safari > 카메라를 "허용"으로 바꾸거나, 주소창 왼쪽 단추에서 웹 사이트 설정을 열어 카메라를 허용해 주세요.' : '주소창 왼쪽의 자물쇠나 설정 단추를 누르고 카메라를 "허용"으로 바꿔 주세요.\n그다음 다시 켜기를 눌러 주세요.'],
+  notfound: ['카메라를 찾지 못했어요', () => '카메라를 연결한 뒤 다시 켜거나, 가지고 있는 사진을 불러와 만들 수 있어요.'],
+  busy: ['다른 앱이 카메라를 쓰고 있어요', () => '화상 회의나 카메라 앱을 닫고 다시 켜 주세요.'],
+  insecure: ['이 주소에서는 카메라를 켤 수 없어요', () => '주소가 https:// 로 시작하는지 확인하고 다시 열어 주세요.'],
+  unsupported: ['이 브라우저는 카메라를 열지 못해요', () => '크롬이나 사파리에서 열거나, 가지고 있는 사진을 불러와 주세요.'],
+  unknown: ['카메라를 켜지 못했어요', () => '잠시 뒤 다시 켜 주세요. 계속 안 되면 사진을 불러와 만들 수 있어요.'],
+  lost: ['카메라가 멈췄어요', () => '화면이 꺼졌거나 다른 앱으로 넘어갔어요. 찍어 둔 사진은 그대로 있어요.'],
+};
+function trouble(code) {
+  const [title, text] = TROUBLE[code] ?? TROUBLE.unknown;
+  $('trouble').querySelector('h2').textContent = title; $('trouble').querySelector('p').textContent = text();
+  $('trouble').hidden = false; $('finder').hidden = true; $('fire').disabled = true;
+}
+$('retry').onclick = () => startCamera();
+
+async function startCamera() {
+  shutCamera();
+  const mine = camTry;
+  $('trouble').hidden = true; $('finder').hidden = false; $('fire').disabled = true;
+  $('wait').hidden = $('drape').classList.contains('open');
+  try {
+    const got = await openCamera({ facing, deviceId: camId });
+    if (mine !== camTry) return closeCamera(got);   // 기다리는 사이 화면을 떠났다
+    cam = got;
+  } catch (e) { if (mine === camTry) trouble(e.code); return; }
+  cam.onLost = lost;
+  $('wait').hidden = true; $('fire').disabled = false; beat = null;
+  fitFinder(); loop();
+  openDrape();
+  if (!document.activeElement || document.activeElement === document.body || document.activeElement.tagName === 'H1') $('fire').focus({ preventScroll: true });
+  listCameras().then(l => { $('swap-cam').hidden = l.length < 2; });
+  findFaces().then(d => { detector = d; }, () => { if (screen === 'shoot' && liveBeauty) toast('얼굴 보정을 불러오지 못했어요. 촬영은 그대로 할 수 있어요.'); });
+  preloadProps(doc.mix ? undefined : Object.values(doc.props).filter(Boolean));
+}
+function openDrape() {
+  const d = $('drape');
+  if (d.classList.contains('open')) return;
+  d.classList.add('open'); setTimeout(() => d.classList.add('gone'), 950);
+}
+function lost() {
+  if (screen !== 'shoot' || !cam) return;
+  stopBurst(); shutCamera(); trouble('lost');
+}
+// 다른 앱에 갔다 오면 카메라를 한 번 다시 켠다. 셔터는 누르지 않고 찍은 장수에서 이어 찍게 한다.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { away = screen === 'shoot' && !!cam; lost(); } else if (away) { away = false; if (screen === 'shoot') startCamera(); }
+});
+let away = false;
+
+function fitFinder() {
+  if (screen !== 'shoot') return;
+  const box = $('finder-stage'), c = LAYOUTS[doc.layout].cuts[0], css = getComputedStyle(box), low = innerHeight <= 520;
+  const pad = wide.matches && !low ? 72 : low ? 16 : 24, edge = wide.matches && !low ? 48 : 12;
+  const k = Math.min((box.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - pad) / c.w, (box.clientHeight - parseFloat(css.paddingTop) - edge) / c.h);
+  const w = Math.max(80, Math.floor(c.w * k)), h = Math.max(80, Math.floor(c.h * k)), dpr = Math.min(devicePixelRatio, 2);
+  $('finder').style.width = w + 'px'; $('finder').style.height = h + 'px';
+  $('count').style.setProperty('--fx', $('finder').offsetLeft + 'px'); $('count').style.setProperty('--fy', $('finder').offsetTop + 'px');
+  view.width = Math.min(1080, w * dpr); view.height = Math.round(view.width * c.h / c.w);
+}
+new ResizeObserver(fitFinder).observe($('finder-stage'));
+
+const mirror = () => cam?.facing !== 'environment';
+let frameNo = 0, lastTime = -1;
+function loop(now = performance.now()) {
+  raf = requestAnimationFrame(loop);
+  const v = cam?.video;
+  if (!v || v.readyState < 2 || !v.videoWidth) return;
+  beat ??= { from: now + 1500, n: 0, every: 1, cost: 0 };
+  const wantProps = doc.mix || Object.values(doc.props).some(Boolean), wantBeauty = liveBeauty && !beat.off;
+  pace(now, wantBeauty);
+  if (v.currentTime === lastTime) return;
+  lastTime = v.currentTime; frameNo++;
+  if (detector && (wantProps || wantBeauty) && !burst?.still && frameNo % beat.every === 0) {
+    const t = performance.now();
+    try { faces = detector.live(v, t); } catch { faces = []; }
+    beat.cost = beat.cost * .8 + (performance.now() - t) * .2;
+    // 추론이 느리면 두세 장에 한 번만 찾는다
+    beat.every = beat.cost > 40 ? 4 : beat.cost > 25 ? 3 : beat.cost > 14 ? 2 : 1;
+  }
+  paintView(v, wantBeauty);
+}
+// 화면이 초당 15번도 못 바뀌면 미리보기 보정을 끈다. 어두우면 카메라 자체가 느려지므로 영상이 아니라 화면을 센다.
+function pace(now, wantBeauty) {
+  if (now < beat.from) return;
+  beat.n++;
+  if (now - beat.from < 2500) return;
+  if (wantBeauty && detector && beat.n / (now - beat.from) * 1000 < 15) { beat.off = true; toast('보정은 꾸미기에서 들어가요.'); }
+  beat.from = now; beat.n = 0;
+}
+function paintView(v, wantBeauty) {
+  const k = Math.min(1, 960 / Math.max(v.videoWidth, v.videoHeight)), w = Math.round(v.videoWidth * k), h = Math.round(v.videoHeight * k);
+  const b = wantBeauty && detector ? beautyEngine() : null;
+  const img = b?.ok ? b.render(v, w, h, faces, doc.level === 'off' ? null : doc.beauty, null) : v;
+  const box = { x: 0, y: 0, w: view.width, h: view.height }, s = slack({ width: w, height: h }, box, 1).s;
+  vctx.setTransform(mirror() ? -s : s, 0, 0, s, view.width / 2, view.height / 2);
+  vctx.translate(-w / 2, -h / 2);
+  vctx.drawImage(img, 0, 0, w, h);
+  wearProps(vctx, w, h, faces, doc);
+  vctx.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+const quota = () => retake ? 1 : BURST;
+const bursted = () => retake ? [] : shots.filter(s => s.burst);
+function syncShoot() {
+  const n = bursted().length;
+  $('fire').querySelector('span').textContent = retake ? '한 장 다시 찍기' : n >= BURST ? '새로 6장 촬영' : n ? `이어서 촬영 (${n + 1}번째부터)` : '촬영 시작';
+  $('shoot-note').textContent = retake ? '이 사진 한 장만 바꿔요.' : n >= BURST ? '전에 찍은 6장을 지우고 다시 찍어요.' : '6장을 이어서 찍고, 그중 네 장을 골라요.';
+  $('to-pick').hidden = !shots.length || !!retake; $('to-pick').textContent = `고르러 가기 (${shots.length}장)`;
+  $('taken').replaceChildren(...Array.from({ length: quota() }, (_, i) => { const s = bursted()[i]; return el('li', {}, s ? thumb(s) : null); }));
+  $('nth').textContent = `${Math.min(n + 1, quota())} / ${quota()}`;
+}
+function thumb(s) { const i = el('img', { src: s.url, alt: '' }); if (s.mirror) i.style.transform = 'scaleX(-1)'; return i; }
+$('to-pick').onclick = () => go('pick');
+$('fire').onclick = startBurst;
+$('stop').onclick = () => { stopBurst(); if (!retake && shots.length) go('pick'); };
+addEventListener('keydown', e => {
+  if (e.code !== 'Space' || screen !== 'shoot' || $('dlg').open || e.target.closest?.('button, input, a')) return;
+  e.preventDefault(); if (!e.repeat && !burst && !$('fire').disabled) startBurst();
+});
+
+async function startBurst() {
+  try { await shootAll(); } catch (e) {
+    console.warn(e); if (!burst) return;
+    stopBurst(); toast('사진을 담지 못했어요. 다시 찍어 주세요.');
+  }
+}
+async function shootAll() {
+  if (burst || !cam) return;
+  sound.unlock();
+  if (!retake && bursted().length >= BURST) {
+    const old = new Set(bursted()); old.forEach(dropShot);
+    shots = shots.filter(s => !old.has(s)); picks = picks.filter(id => shots.some(s => s.id === id));
+  }
+  $('toast').classList.remove('on');
+  const run = burst = { still: false };
+  $('shoot').classList.add('shooting'); $('shoot-panel').hidden = true; $('burst').hidden = false;
+  syncShoot(); fitFinder(); $('stop').focus({ preventScroll: true });
+  while (burst === run && (retake || bursted().length < BURST)) {
+    if (!await countdown(run)) return;
+    await capture(run);
+    if (burst !== run) return;
+    if (retake) { stopBurst(); return history.back(); }
+    syncShoot();
+    if (bursted().length < BURST) await wait(700);
+  }
+  if (burst !== run) return;
+  await wait(500);
+  if (burst === run) { stopBurst(); go('pick'); }
+}
+async function countdown(run) {
+  reel = [];
+  const until = performance.now() + timer * 1000; let shown = 0, nextClip = 0;
+  for (;;) {
+    const left = until - performance.now();
+    if (burst !== run) return false;
+    if (left <= 0) return true;
+    const n = Math.ceil(left / 1000);
+    if (n !== shown) { shown = n; $('count').textContent = n; sound.tick(); if (n === 1) $('shoot').classList.add('lit'); }
+    run.still = left < 90;   // 셔터 순간에는 얼굴을 찾지 않는다
+    if (left <= 1500 && performance.now() >= nextClip) { nextClip = performance.now() + 118; keepClip(); }
+    await wait(Math.min(40, Math.max(4, left)));
+  }
+}
+function keepClip() {
+  const c = grabFrame(cam.video, 480);   // 소품과 보정은 꾸민 대로 나중에 입힌다
+  reel.push(canvasToBlob(c, 'image/jpeg', .85).catch(() => null).finally(() => { c.width = 0; }));
+}
+async function capture(run) {
+  const clip = reel, flip = mirror(), raw = grabFrame(cam.video);
+  run.still = false;
+  sound.shutter(); $('count').textContent = ''; $('shoot').classList.remove('lit');
+  const f = $('flash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on');
+  const [blob, ...frames] = await Promise.all([canvasToBlob(raw), ...clip]);
+  raw.width = 0;
+  if (burst !== run) return;
+  if (retake) {
+    const s = shots.find(x => x.id === retake); dropShot(s);
+    Object.assign(s, { blob, url: URL.createObjectURL(blob), mirror: flip, clip: frames.filter(Boolean), canvas: null, faces: null, rev: (s.rev ?? 0) + 1 });
+  } else addShot(blob, flip, frames.filter(Boolean)).burst = true;
+}
+function stopBurst() {
+  burst = null; $('count').textContent = ''; $('shoot').classList.remove('lit', 'shooting');
+  $('shoot-panel').hidden = false; $('burst').hidden = true;
+  syncShoot(); fitFinder();
+}
+
+/* ---- 고르기 ---- */
+function enterPick() {
+  $('shots').replaceChildren(...shots.map((s, i) => {
+    const b = el('button', { type: 'button', className: 'shot' }, thumb(s), el('b', { hidden: true }));
+    b.onclick = () => {
+      if (picks.includes(s.id)) picks = picks.filter(id => id !== s.id);
+      else if (picks.length < 4) picks.push(s.id);
+      else return toast('네 장을 다 골랐어요. 바꾸려면 고른 사진을 먼저 눌러 빼 주세요.');
+      syncPick();
+    };
+    b.shot = s; b.no = i + 1;
+    return el('li', {}, b, el('button', { type: 'button', className: 'tool', 'aria-label': `${i + 1}번째 사진 다시 찍기`, onclick() { sound.unlock(); go('shoot', { retake: s.id }); } }, icon('flip'), '다시 찍기'));
+  }));
+  $('add-files').disabled = shots.length >= MAX_SHOTS;
+  syncPick();
+}
+const pickedEnough = () => picks.length === Math.min(4, shots.length) && picks.length > 0;
+function syncPick() {
+  for (const b of $('shots').querySelectorAll('.shot')) {
+    const n = picks.indexOf(b.shot.id) + 1, tag = b.querySelector('b');
+    tag.hidden = !n; tag.textContent = n || '';
+    b.setAttribute('aria-pressed', String(!!n)); b.setAttribute('aria-label', `${b.no}번째 사진${n ? `, ${n}번 컷으로 고름` : ''}`);
+  }
+  $('to-deco').disabled = !pickedEnough();
+  $('pick-note').textContent = shots.length < 4 ? `네 장보다 적으면 ${pickedEnough() ? '고른 사진을 돌려' : '다 고른 뒤 돌려'} 채워요.` : picks.length < 4 ? `${4 - picks.length}장 더 골라 주세요. 누른 순서대로 들어가요.` : '누른 순서대로 들어가요.';
+  drawPick();
+}
+let pickRun = 0;
+async function drawPick() {
+  const run = ++pickRun, L = LAYOUTS[doc.layout], c = $('pick-view'), box = c.parentElement, pad = getComputedStyle(box);
+  const chosen = await Promise.all(picks.map(async id => {
+    const s = shots.find(x => x.id === id), img = new Image(); img.src = s.url;
+    return img.decode().then(() => ({ img, flip: s.mirror }), () => null);
+  }));
+  await prepare(doc, true);
+  if (run !== pickRun || screen !== 'pick') return;
+  const k = Math.min((box.clientWidth - 40) / L.w, (box.clientHeight - parseFloat(pad.paddingBottom) - parseFloat(pad.paddingTop)) / L.h), w = L.w * k;
+  c.style.width = w + 'px'; c.style.height = L.h * k + 'px';
+  c.width = w * Math.min(2, devicePixelRatio); c.height = Math.round(c.width * L.h / L.w);
+  drawPaper(c.getContext('2d'), c.width, { ...doc, text: '' }, i => chosen[pickedEnough() ? i % chosen.length : i], true);
+}
+addEventListener('resize', () => { if (screen === 'pick') drawPick(); });
+$('to-deco').onclick = () => go('decorate');
+
+/* ---- 꾸미기 ---- */
+const four = () => [0, 1, 2, 3].map(i => shots.find(s => s.id === picks[i % picks.length]));
+const editor = createEditor({ $, toast, shapeOf });
+function enterDecorate() {
+  const list = four();
+  list.forEach((s, i) => {
+    const key = `${s.id}.${s.rev ?? 0}`;
+    if (doc.cuts[i].shot !== key) doc.cuts[i] = { shot: key, flip: s.mirror, zoom: 1, x: 0, y: 0, plain: false, noProps: false };
+  });
+  for (const s of shots) if (!list.includes(s) && s.canvas) { s.canvas.width = 0; s.canvas = null; }   // 고르지 않은 원본은 내려놓는다
+  editor.open(doc, list);
+}
+$('finish').onclick = async () => {
+  const label = $('finish').querySelector('span'), button = $('finish');
+  if (button.disabled) return;
+  button.disabled = true;
+  const mine = era;
+  try {
+    label.textContent = '만드는 중…';
+    await editor.settled();
+    if (mine !== era) return;
+    const list = four(), made = recipe(), paper = await composeFinal(doc, list);
+    const blob = await canvasToBlob(paper, 'image/jpeg', .95); paper.width = 0;
+    if (screen !== 'decorate' || mine !== era) return;
+    dropResult();
+    const d = new Date(), two = n => String(n).padStart(2, '0');
+    const name = `ysm-photo-${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}.jpg`;
+    result = { recipe: made, blob, name, file: new File([blob], name, { type: 'image/jpeg' }), url: URL.createObjectURL(blob), layout: doc.layout, moving: list.some(s => s.clip?.length) };
+    saved = false;
+    $('photo').src = result.url; await $('photo').decode().catch(() => {});
+    fresh = true; go('result');
+  } catch (e) {
+    console.warn(e); toast('사진을 만들지 못했어요. 다른 탭이나 앱을 닫고 다시 눌러 주세요.');
+  } finally { button.disabled = false; label.textContent = '완성하기'; }
+};
+
+/* ---- 결과 ---- */
+let fresh = false, gifUrl = null, gifJob = 0;
+function enterResult() {
+  const L = LAYOUTS[result.layout];
+  $('photo').width = L.w; $('photo').height = L.h;
+  $('result').classList.toggle('tall', result.layout === 'strip'); $('result').classList.toggle('touch', touch);
+  $('gif').hidden = !result.moving;
+  $('share').hidden = !canShareFile(result.file);
+  $('save-note').textContent = saveHelp(result.file);
+  $('photo').parentElement.parentElement.classList.toggle('drop', fresh);
+  if (fresh) sound.bells();
+  fresh = false;
+}
+const saveHelp = file => sheet(file) ? '공유 창에서 "이미지 저장"을 고르면 사진 앱에 들어가요. 사진을 길게 눌러도 저장할 수 있어요.'
+  : env.os === 'android' ? '갤러리의 다운로드 앨범에 저장돼요. 저장이 안 되면 사진을 길게 눌러 주세요.'
+  : touch ? '저장이 안 되면 사진을 길게 눌러 저장해 주세요.' : '내려받기 폴더에 저장돼요.';
+const TEXT = 'YSM사진관에서 찍었어요';
+// 아이폰은 공유 창의 "이미지 저장"이라야 사진 앱에 들어간다. 안드로이드 공유 창에는 저장이 없어 바로 내려받는다.
+const sheet = file => env.os === 'ios' && canShareFile(file);
+async function keep(file, blob, name) {
+  if (sheet(file)) {
+    const r = await shareFile(file);
+    if (r === 'shared') saved = true;
+    if (r !== 'failed') return;
+  }
+  downloadBlob(blob, name); saved = true; toast('사진을 저장했어요.');
+}
+$('save').onclick = () => keep(result.file, result.blob, result.name);
+$('share').onclick = async () => {
+  const r = await shareFile(result.file, TEXT);
+  if (r === 'shared') saved = true;
+  if (r === 'failed') toast('공유 창을 열지 못했어요. 사진 저장을 누른 뒤 보내 주세요.');
+};
+$('print').onclick = () => printImage(result.url, result.layout);
+$('redo').onclick = () => history.back();
+$('again').onclick = () => dialog('새로 찍을까요?', [el('p', {}, saved ? '찍은 사진과 꾸민 내용을 모두 지우고 처음으로 돌아가요.' : '아직 저장하지 않았어요. 찍은 사진과 꾸민 내용을 모두 지우고 처음으로 돌아가요.')],
+  [closeBtn('그대로 두기'), btn('지우고 새로 찍기', () => { $('dlg').close(); reset(); }, true)]);
+function reset() {
+  const back = depth(); era++;
+  editor.close(); editor.forget();
+  shots.forEach(dropShot); shots = []; picks = []; doc = newDoc(); saved = false; retake = null; reel = [];
+  dropResult(); $('shots').replaceChildren(); $('taken').replaceChildren(); $('photo').removeAttribute('src');
+  for (const c of [view, $('pick-view'), $('deco-view')]) c.width = c.height = 1;
+  if (back) history.go(-back); else show('start');
+}
+function dropResult() { dropGif(); if (result) URL.revokeObjectURL(result.url); result = null; }
+function dropGif() { gifJob++; if (gifUrl) URL.revokeObjectURL(gifUrl); gifUrl = null; }
+
+$('phone').onclick = async () => {
+  let link = null, over = false;
+  const say = el('p', { role: 'status' }, '보낼 준비를 하고 있어요.'), spot = el('div');
+  const help = '연결하지 못했어요. 사진 저장을 누른 뒤 카카오톡 나와의 채팅으로 보내면 폰에서 받을 수 있어요.';
+  const STATE = { waiting: '폰 카메라로 QR을 비춰 주세요. 받을 때까지 이 창을 열어 두세요.', sending: '사진을 보내는 중이에요.', done: '폰으로 보냈어요. 폰에서 저장을 눌러 주세요.', failed: help, expired: '시간이 지나 QR을 닫았어요. 창을 닫고 다시 눌러 주세요.' };
+  dialog('폰으로 받기', [spot, say, el('p', { className: 'note' }, 'QR을 찍은 사람은 이 사진을 받을 수 있어요. 창을 닫으면 더는 받을 수 없어요. 두 기기가 같은 와이파이일 때 가장 잘 돼요.')], [closeBtn()], () => { over = true; link?.close(); });
+  try {
+    const { sendToPhone } = await import('./phone.js');
+    link = await sendToPhone(result.blob, result.name, s => { say.textContent = STATE[s] ?? say.textContent; if (s === 'expired') { over = true; spot.replaceChildren(); } if (s === 'done') saved = true; });
+    if (over) return link.close();
+    const qr = qrCanvas(link.url, 480); qr.style.width = qr.style.height = '240px';
+    qr.setAttribute('role', 'img'); qr.setAttribute('aria-label', '폰으로 사진을 받는 QR 코드'); spot.append(qr);
+  } catch { say.textContent = help; }
+};
+
+$('gif').onclick = async () => {
+  const job = ++gifJob, bar = el('progress', { max: 1, value: 0, 'aria-label': '만드는 정도' }), say = el('p', { role: 'status' }, '찍기 직전의 움직임을 모으고 있어요.');
+  dialog('움직이는 네컷', [say, bar], [closeBtn()], dropGif);
+  try {
+    const { makeGif } = await import('./gif.js');
+    const plan = await movingPaper(doc, four(), result.layout === 'strip' ? 400 : 600, p => { if (job !== gifJob) throw Error('stop'); bar.value = p * .6; });
+    const blob = await makeGif({ ...plan, draw(ctx, i) { if (job !== gifJob) throw Error('stop'); plan.draw(ctx, i); }, onProgress(p) { bar.value = .6 + p * .4; } });
+    if (job !== gifJob) return;
+    gifUrl = URL.createObjectURL(blob);
+    const name = result.name.replace('.jpg', '.gif'), file = new File([blob], name, { type: 'image/gif' });
+    $('dlg-body').replaceChildren(el('img', { src: gifUrl, alt: '움직이는 네컷 미리보기' }));
+    $('dlg-foot').replaceChildren(closeBtn(), btn('GIF 저장', () => keep(file, blob, name), true));
+  } catch (e) {
+    if (job !== gifJob) return;
+    console.warn(e); bar.remove(); say.textContent = '움직이는 네컷을 만들지 못했어요. 창을 닫고 다시 눌러 주세요.';
+  }
+};
+
+/* ---- 폰에서 받기 ---- */
+async function receive(id) {
+  const say = $('receive-text');
+  $('got-retry').hidden = true; say.hidden = false; say.textContent = 'PC와 연결하고 있어요. PC 화면을 그대로 켜 두세요.';
+  try {
+    const { receiveFromPc } = await import('./phone.js');
+    const { blob, filename } = await receiveFromPc(id, s => { if (s === 'receiving') say.textContent = '사진을 받고 있어요.'; });
+    const file = new File([blob], filename, { type: blob.type });
+    $('receive').querySelector('h1').textContent = '사진이 왔어요'; say.hidden = true;
+    $('got').src = URL.createObjectURL(blob); $('got').hidden = $('got-save').hidden = $('got-note').hidden = false;
+    $('got-note').textContent = saveHelp(file);
+    $('got-save').onclick = () => keep(file, blob, filename);
+  } catch {
+    say.textContent = '사진을 받지 못했어요. PC에서 "폰으로 받기" 창이 열려 있는지, 두 기기가 같은 와이파이인지 보고 다시 받아 주세요.';
+    $('got-retry').hidden = false; $('got-retry').onclick = () => receive(id);
+  }
+}
+$('got-start').onclick = () => { history.replaceState({ screen: 'start', depth: 0 }, '', location.pathname + location.search); show('start'); };
+
+/* ---- 첫 화면 ---- */
+const get = location.hash.match(/^#get=([\w-]+)$/);
+at = depth();   // 새로고침해도 뒤로 갈 깊이는 그대로다
+history.replaceState({ screen: get ? 'receive' : 'start', depth: at }, '');
+show(get ? 'receive' : 'start');
+if (get) receive(get[1]);
