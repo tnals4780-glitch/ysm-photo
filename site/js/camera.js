@@ -34,23 +34,20 @@ async function playVideo(video, track) {
   }
 }
 
-export async function openCamera({ facing = 'user', deviceId } = {}) {
+export async function openCamera({ facing = 'user', deviceId, into = document.body } = {}) {
   if (!navigator.mediaDevices?.getUserMedia) throw fail(isSecureContext ? 'unsupported' : 'insecure');
   const auto = !deviceId && !touch;   // PC에서 직접 고르지 않았을 때
   if (auto) deviceId = await ownInstead();   // 전에 허용했으면 이름이 보여, 폰을 깨우지 않고 바로 고른다
   let stream = await getStream(facing, deviceId);
   if (auto) {   // 처음 허용한 때는 켜 봐야 이름을 안다
     const own = await ownInstead(stream.getVideoTracks()[0].label);
-    if (own) { stream.getTracks().forEach(t => t.stop()); stream = await getStream(facing, own); }
+    if (own) { stream.getTracks().forEach(t => t.stop()); stream = await getStream(facing, own).catch(() => getStream(facing)); }   // 달린 카메라가 안 켜지면 켜졌던 것으로 돌아간다
   }
   const track = stream.getVideoTracks()[0], is = track.getSettings();
   const video = document.createElement('video');
   video.muted = video.playsInline = video.autoplay = true;
   video.srcObject = stream;
-  // 아이폰은 문서에 없거나 숨긴 video의 화면을 갱신하지 않을 수 있어, 보이지 않게 붙여 둔다
-  video.setAttribute('aria-hidden', 'true');
-  video.style.cssText = 'position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1';
-  document.body.append(video);
+  into.append(video);
   const cam = {
     video, stream, deviceId: is.deviceId ?? deviceId, onLost: null,
     facing: is.facingMode || (/back|rear|environment|후면/i.test(track.label) ? 'environment' : 'user'),   // 앞뒤를 알려 주지 않으면 이름으로 짐작한다

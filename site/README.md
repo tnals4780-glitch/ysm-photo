@@ -23,8 +23,9 @@
 | 이름 | 라이선스 |
 |---|---|
 | MediaPipe Tasks Vision, Face Landmarker 모델 | Apache-2.0 |
+| MediaPipe Selfie Segmenter 모델 | Apache-2.0 |
+| [libheif-js 1.23.7](https://github.com/catdad-experiments/libheif-js) | LGPL-3.0 |
 | PeerJS, gifenc, QR Code Generator for JavaScript | MIT |
 | Bagel Fat One, Gaegu, Gowun Batang, 나눔스퀘어라운드 | SIL OFL 1.1 |
-| [libheif-js 1.23.7](https://github.com/catdad-experiments/libheif-js) | LGPL-3.0 |
 
 QR Code는 DENSO WAVE INCORPORATED의 등록상표입니다.

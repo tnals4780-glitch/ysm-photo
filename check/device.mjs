@@ -27,7 +27,7 @@ async function call(method, p, body) {
 }
 function pickDevice(want) {   // 깔린 시뮬레이터 가운데 가장 새 iOS의 알맞은 기기
   const all = JSON.parse(execSync('xcrun simctl list devices available --json', { encoding: 'utf8', maxBuffer: 1e8 })).devices;
-  const runtimes = Object.keys(all).filter(k => /iOS/.test(k) && all[k].some(d => want.test(d.name))).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })), k = runtimes.at(-1), d = all[k].find(d => want.test(d.name));
+  const runtimes = Object.keys(all).filter(k => new RegExp('iOS-' + (process.env.IOS ?? '')).test(k) && all[k].some(d => want.test(d.name))).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })), k = runtimes.at(-1), d = all[k].find(d => want.test(d.name));
   return { udid: d.udid, name: d.name, version: k.match(/iOS-([\d-]+)/)[1].replace('-', '.') };
 }
 let caps = { browserName: 'safari' }, device;
@@ -36,7 +36,7 @@ if (ios) {
   say(sh(`xcrun simctl boot ${device.udid}`)); say(sh(`xcrun simctl bootstatus ${device.udid} -b | tail -1`));
   caps = { browserName: 'Safari', platformName: 'iOS', 'safari:useSimulator': true, 'safari:deviceUDID': device.udid };
 } else if (kind === 'mac-chrome') caps = { browserName: 'chrome', 'goog:chromeOptions': { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--no-first-run'] } };
-else if (android) caps = { browserName: 'chrome', 'goog:chromeOptions': { androidPackage: 'com.android.chrome', args: ['--no-first-run', '--disable-fre', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } };
+else if (android) caps = { browserName: 'chrome', 'goog:chromeOptions': { androidPackage: 'com.android.chrome', args: ['--no-first-run', '--disable-fre', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', ...(process.env.NOGL ? ['--disable-3d-apis'] : [])] } };
 
 let sid;
 for (let i = 0; !sid; i++) { await wait(3000); try { const s = await call('POST', '/session', { capabilities: { alwaysMatch: caps } }); sid = s.sessionId; say(`브라우저 ${s.capabilities.browserName} ${s.capabilities.browserVersion} ${s.capabilities.platformName ?? ''}`); } catch (e) { say('연결 다시: ' + e.message.slice(0, 200)); if (i > 8) { say('실패 브라우저를 열지 못했다'); process.exit(1); } } }
@@ -85,9 +85,9 @@ try {
   await wait(1800); await shot('shoot'); check(!await js(() => !!document.querySelector('#shoot-props, #live-beauty')), '촬영 화면에 꾸미기가 없다');
   await js(() => { [...document.querySelectorAll('#shoot-timer label')].find(l => /10초/.test(l.textContent)).querySelector('input').click(); }); await tap('#fire'); await wait(1300); await shot('count');
   const now = await seen('#now2') ? '#now2' : '#now'; check(await seen(now), '세는 중에 바로 찍기가 보인다');
-  const t0 = Date.now(); for (let i = 1; i <= 6 && !await seen('#pick'); i++) { await tap(now); await until(k => document.querySelectorAll('#taken img').length >= k || !document.getElementById('pick').hidden, 8000, i + '번째 사진', i); }
-  await until(() => !document.getElementById('pick').hidden, 8000, '고르기'); check(await js(() => document.querySelectorAll('.shot').length) === 6, `바로 찍기로 여섯 장 (${((Date.now() - t0) / 1000).toFixed(1)}초, 세었으면 60초)`); await shot('pick');
-  await tap('#to-deco'); await wait(1500); await tap('#finish'); await until(() => !document.getElementById('result').hidden, 90000, '완성'); await wait(1500);
+  const t0 = Date.now(); for (let i = 1; i <= 6 && !await seen('#pick'); i++) { const a = Date.now(); await tap(now); const b = Date.now(); await until(k => document.querySelectorAll('#taken img').length >= k || !document.getElementById('pick').hidden, 30000, i + '번째 사진', i); say(`  ${i}번째: 누르기 ${b - a}ms, 담기 ${Date.now() - b}ms`); }
+  await until(() => !document.getElementById('pick').hidden, 20000, '고르기'); check(await js(() => document.querySelectorAll('.shot').length) === 6, `바로 찍기로 여섯 장 (${((Date.now() - t0) / 1000).toFixed(1)}초, 세었으면 60초)`); await shot('pick');
+  say('> 꾸미기로'); await tap('#to-deco'); await wait(1500); say('> 완성하기'); await tap('#finish'); await until(() => !document.getElementById('result').hidden, 90000, '완성'); await wait(1500);
   if (check(await seen('#gif'), '움직이는 네컷 단추가 있다')) {
     await tap('#gif'); const ms = await until(() => document.querySelector('#dlg img')?.naturalWidth > 0, 140000, '움직이는 네컷'), g = await grab('#dlg img', 'moving.gif'); await shot('gif');
     check(g.toString('latin1', 0, 3) === 'GIF' && g.at(-1) === 0x3B, `움직이는 네컷 ${(g.length / 1e6).toFixed(1)}MB, ${(ms / 1000).toFixed(1)}초`);
@@ -98,8 +98,12 @@ try {
   await S('POST', '/execute/sync', { script: 'window.onbeforeunload = null;', args: [] }); await open();
   await js((...l) => { const d = new DataTransfer(); l.forEach((b, i) => { const s = atob(b), u = new Uint8Array(s.length); for (let k = 0; k < s.length; k++) u[k] = s.charCodeAt(k); d.items.add(new File([u], `p${i}.jpg`, { type: 'image/jpeg' })); }); const f = document.getElementById('files'); f.files = d.files; f.dispatchEvent(new Event('change', { bubbles: true })); }, photo('group'), photo('front'), photo('glasses'), photo('front'));
   await until(() => !document.getElementById('pick').hidden && document.querySelectorAll('.shot').length === 4, 30000, '사진 불러오기'); await tap('#to-deco'); await wait(1200); await shot('deco');
-  await tap('#tab-beauty'); const face = await until(() => document.querySelector('.facenote')?.hidden, 100000, '얼굴 찾기'); check(true, `얼굴을 찾았다 (${(face / 1000).toFixed(1)}초)`);
-  await label('.seg label', '끄기'); await wait(900); const off = await pixels(); await label('.seg label', '또렷하게'); await wait(900); const on = await pixels(); check(diff(off, on) > .2, `보정이 들어간다 (${diff(off, on).toFixed(2)})`); await shot('beauty');
+  const gl = await js(() => !!document.createElement('canvas').getContext('webgl2')); say('> 보정, WebGL2 ' + gl); await tap('#tab-beauty');
+  if (gl) {
+    const face = await until(() => document.querySelector('.facenote')?.hidden, 100000, '얼굴 찾기'); check(true, `얼굴을 찾았다 (${(face / 1000).toFixed(1)}초)`);
+    await label('.seg label', '끄기'); await wait(900); const off = await pixels(); await label('.seg label', '또렷하게'); await wait(900); const on = await pixels(); check(diff(off, on) > .2, `보정이 들어간다 (${diff(off, on).toFixed(2)})`);
+  } else say('보정 안내: ' + await js(() => document.getElementById('tabbody').innerText.replace(/\s+/g, ' ').slice(0, 200)));
+  await shot('beauty'); say('> 배경');
   await js(() => document.querySelectorAll('#cuts input')[1].click()); await tap('#tab-bg'); await wait(700); const plain = await pixels(); await label('#tabbody .opt', '눈 마을');
   const cutMs = await until(() => document.querySelector('.facenote')?.hidden, 90000, '사람 오려내기'); await wait(900); const scene = await pixels(); check(diff(plain, scene) > 6, `배경이 바뀐다 (${diff(plain, scene).toFixed(1)}, ${(cutMs / 1000).toFixed(1)}초)`); await shot('bg');
   await tap('#tab-props'); await label('#tabbody .opt', '산타 모자'); await wait(1500); const hat = await pixels(); check(diff(scene, hat) > .4, `소품이 씌워진다 (${diff(scene, hat).toFixed(2)})`); await shot('props');

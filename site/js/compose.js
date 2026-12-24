@@ -3,6 +3,7 @@ import { LAYOUTS, FRAMES } from './frames.js';
 import { createBeauty, defaultBeauty, defaultColor } from './beauty.js';
 import { PROPS, preloadProps, drawProps } from './props.js';
 import { loadFaces } from './face.js';
+import { SCENES, loadCutter, drawScene } from './cutout.js';
 import { blobToCanvas } from './camera.js';
 
 // 무대와 조작판을 좌우로 나누는 조건. app.css의 같은 @media와 함께 바꾼다.
@@ -47,11 +48,12 @@ export function loadImage(src) {
   }
   return images.get(src).ready;
 }
-const ready = src => { const img = images.get(src)?.img; return img?.complete && img.naturalWidth ? img : null; };
+export const ready = src => { const img = images.get(src)?.img; return img?.complete && img.naturalWidth ? img : null; };
 
 const OVER = { bow: 'assets/over/bow.webp', snow: 'assets/over/snow.webp' };
 const frameOf = doc => FRAMES.find(f => f.id === doc.frame) ?? FRAMES[0];
 const artOf = (frame, small) => frame.art && (small ? frame.art.replace('.webp', '-s.webp') : frame.art);
+export const sceneSrc = cut => SCENES.find(s => s.id === cut.bg)?.src;
 
 export const FONTS = [
   { id: 'Bagel Fat One', name: '통통', weight: 400 }, { id: 'NanumSquareRound', name: '또박또박', weight: 800 },
@@ -59,25 +61,22 @@ export const FONTS = [
 ];
 const fontCss = (id, size) => `${FONTS.find(f => f.id === id)?.weight ?? 700} ${size}px "${id}"`;
 
-// 캔버스에 쓸 그림과 글꼴을 미리 준비한다. 글꼴은 쓰는 글자 조각만 받는다.
+// 캔버스에 쓸 그림과 글꼴을 미리 준비한다. 글꼴은 쓰는 글자 조각만 받는다. small은 사진을 꾸미지 않은 작은 견본용.
 export async function prepare(doc, small = false) {
   const f = frameOf(doc), list = [artOf(f, small), f.letter];
   if (f.over?.includes('bow-top')) list.push(OVER.bow);
   if (f.over?.includes('snow-cuts')) list.push(OVER.snow);
   for (const s of doc.stickers) if (s.src) list.push(s.src);
+  if (!small) list.push(...doc.cuts.map(sceneSrc));
   const fonts = [[f.font, dateText() + doc.text], ...doc.stickers.filter(s => s.text).map(s => [s.font, s.text])];
-  await Promise.all([...list.filter(Boolean).map(loadImage), ...fonts.map(([id, t]) => document.fonts.load(fontCss(id, 40), t).catch(() => {}))]);
+  await Promise.all([small || loadProps(doc), ...list.filter(Boolean).map(loadImage), ...fonts.map(([id, t]) => document.fonts.load(fontCss(id, 40), t).catch(() => {}))]);
 }
 
-export const newCut = (shot = null, flip = false) => ({ shot, flip, zoom: 1, x: 0, y: 0, plain: false, noProps: false });
-export function newDoc() {
-  return {
-    layout: 'strip', frame: 'velvet', level: 'natural', beauty: defaultBeauty(), color: defaultColor(),
-    props: { head: null, eyes: null, nose: null, mouth: null }, mix: false,
-    cuts: [0, 1, 2, 3].map(() => newCut()),
-    stickers: [], strokes: [], text: '', date: true,
-  };
-}
+export const newCut = (shot = null, flip = false) => ({
+  shot, flip, zoom: 1, x: 0, y: 0, bg: '', level: 'natural', beauty: defaultBeauty(), color: defaultColor(),
+  props: { head: null, eyes: null, nose: null, mouth: null }, mix: false,
+});
+export const newDoc = () => ({ layout: 'strip', frame: 'velvet', cuts: [0, 1, 2, 3].map(() => newCut()), stickers: [], strokes: [], text: '', date: true });
 
 export const pad = n => String(n).padStart(2, '0');
 export function dateText(d = new Date()) { return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}`; }
@@ -88,13 +87,13 @@ export function beautyEngine() { return engine ??= createBeauty(); }
 
 // 소품은 뒤쪽(작은) 얼굴부터 씌우고, 앞에 있는 큰 얼굴은 가리지 않게 그 얼굴 자리를 도려내고 그린다.
 const OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
-// 지금 고른 소품과, 그것을 그리는 데 필요한 그림 받기
-export const worn = doc => Object.values(doc.props).filter(Boolean);
-export const loadProps = doc => preloadProps(doc.mix ? PROPS.map(p => p.id) : worn(doc));
+// 컷에서 고른 소품과, 네 컷을 그리는 데 필요한 소품 그림 받기
+export const worn = cut => Object.values(cut.props).filter(Boolean);
+export const loadProps = doc => preloadProps(doc.cuts.some(c => c.mix) ? PROPS.map(p => p.id) : doc.cuts.flatMap(worn));
 const HEADS = PROPS.filter(p => p.slot === 'head').map(p => p.id);
-export function wearProps(ctx, w, h, faces, doc) {
-  const ids = worn(doc), rest = ids.filter(id => !HEADS.includes(id));
-  if (!faces.length || !ids.length && !doc.mix) return;
+export function wearProps(ctx, w, h, faces, cut) {
+  const ids = worn(cut), rest = ids.filter(id => !HEADS.includes(id));
+  if (!faces.length || !ids.length && !cut.mix) return;
   const across = faces.slice().sort((a, b) => a.pts[336] - b.pts[336]), near = faces.slice().sort((a, b) => a.w - b.w);
   near.forEach((f, i) => {
     ctx.save();
@@ -103,22 +102,28 @@ export function wearProps(ctx, w, h, faces, doc) {
       OVAL.forEach((n, j) => hole[j ? 'lineTo' : 'moveTo'](g.pts[n * 2] * w, g.pts[n * 2 + 1] * h)); hole.closePath();
       ctx.clip(hole, 'evenodd');
     }
-    drawProps(ctx, w, h, f, doc.mix ? [HEADS[across.indexOf(f) % HEADS.length], ...rest] : ids);
+    drawProps(ctx, w, h, f, cut.mix ? [HEADS[across.indexOf(f) % HEADS.length], ...rest] : ids);
     ctx.restore();
   });
 }
 // 얼굴 인식도 WebGL이 있어야 돌아간다. 없으면 17MB를 받지 않는다.
 export const findFaces = () => beautyEngine().ok ? loadFaces() : Promise.reject(Error('WebGL2 없음'));
 
-// 보정·색감·소품까지 마친 컷. raw면 보정과 색감 없이 보여 준다.
-// into: 크기가 같으면 다시 쓸 캔버스. 끄는 동안 새 캔버스가 쌓이면 아이폰에서 화면이 빈다.
-export function renderCut(shot, doc, i, side, raw = false, into = null) {
-  const src = shot.canvas, k = Math.min(1, side / Math.max(src.width, src.height));
-  const out = reuse(into, src.width * k, src.height * k), { width: w, height: h } = out, ctx = out.getContext('2d');
-  const cut = doc.cuts[i], faces = shot.faces ?? [], b = beautyEngine();
-  const skin = doc.level === 'off' || cut.plain ? null : doc.beauty;
-  ctx.drawImage(raw || !b.ok ? src : b.render(src, w, h, faces, skin, doc.color), 0, 0, w, h);
-  if (!cut.noProps) wearProps(ctx, w, h, faces, doc);
+// 배경·보정·색감·소품까지 마친 컷. raw면 보정과 색감 없이 보여 준다.
+// into: 크기가 같으면 다시 쓸 캔버스. 끄는 동안 새 캔버스가 쌓이면 아이폰에서 화면이 빈다. 배경을 합치는 scene도 하나를 돌려 쓴다.
+let scene;
+export function renderCut(shot, cut, side, raw = false, into = null) {
+  const k = Math.min(1, side / Math.max(shot.canvas.width, shot.canvas.height));
+  const out = reuse(into, shot.canvas.width * k, shot.canvas.height * k), { width: w, height: h } = out, ctx = out.getContext('2d');
+  const faces = shot.faces ?? [], b = beautyEngine();
+  let src = shot.canvas;
+  if (cut.bg && shot.person) {
+    scene = reuse(scene, w, h);
+    drawScene(scene.getContext('2d'), w, h, src, shot.person, cut.bg, ready(sceneSrc(cut)));
+    src = scene;
+  }
+  ctx.drawImage(raw || !b.ok ? src : b.render(src, w, h, faces, cut.level === 'off' ? null : cut.beauty, cut.color), 0, 0, w, h);
+  wearProps(ctx, w, h, faces, cut);
   return out;
 }
 
@@ -179,7 +184,7 @@ function background(ctx, L, frame, small) {
   const art = frame.art && (ready(artOf(frame, small)) ?? ready(artOf(frame, !small)));
   if (!art) return;
   const tall = Math.abs(art.naturalHeight / art.naturalWidth - L.h / L.w) < .15;
-  ctx.drawImage(tall ? art : join(art, L, ctx.getTransform().a, small ? 'small' : 'big'), 0, 0, L.w, L.h);
+  ctx.drawImage(tall ? art : join(art, L, Math.min(1, ctx.getTransform().a), small ? 'small' : 'big'), 0, 0, L.w, L.h);
 }
 // iOS 15에는 roundRect가 없다. 그때는 네모로 그린다.
 const round = (path, x, y, w, h, r) => path.roundRect ? path.roundRect(x, y, w, h, r) : path.rect(x, y, w, h);
@@ -267,9 +272,12 @@ export function drawStroke(ctx, W, H, s) {
   }
   ctx.restore();
 }
-export function strokeLayer(W, H, strokes, into) {
+// at: 이 캔버스에서 네컷 한 장이 놓인 자리와 크기. 컷을 확대해 볼 때만 캔버스보다 크다.
+export function strokeLayer(W, H, strokes, into, at = { x: 0, y: 0, w: W, h: H }) {
   const c = reuse(into, W, H), g = c.getContext('2d');
-  for (const s of strokes) drawStroke(g, c.width, c.height, s);
+  g.save(); g.translate(at.x, at.y);
+  for (const s of strokes) drawStroke(g, at.w, at.h, s);
+  g.restore();
   return c;
 }
 
@@ -301,7 +309,7 @@ export async function composeFinal(doc, shots) {
   await prepare(doc);
   const L = LAYOUTS[doc.layout], out = canvasOf(L.w, L.h), ctx = out.getContext('2d'), cuts = [];
   for (let i = 0; i < 4; i++) {
-    const c = L.cuts[i], full = renderCut(shots[i], doc, i, 1920), box = canvasOf(c.w, c.h);
+    const c = L.cuts[i], full = renderCut(shots[i], doc.cuts[i], 1920), box = canvasOf(c.w, c.h);
     const g = box.getContext('2d'); g.imageSmoothingQuality = 'high';
     drawPhoto(g, { x: 0, y: 0, w: c.w, h: c.h }, full, doc.cuts[i]);
     cuts.push({ img: box }); full.width = 0;
@@ -310,31 +318,32 @@ export async function composeFinal(doc, shots) {
   drawPaper(ctx, L.w, doc, i => cuts[i]);
   if (doc.strokes.length) ctx.drawImage(strokeLayer(L.w, L.h, doc.strokes), 0, 0);
   drawStickers(ctx, L.w, L.h, doc.stickers);
-  if (joined.big) { joined.big.img.width = 0; joined.big = null; }   // 저장 크기 배경은 다시 쓸 일이 없다
+  if (joined.big) { joined.big.img.width = 0; joined.big = null; }   // 저장 크기로 만든 것은 다시 쓸 일이 없다
+  if (scene) scene.width = 0;
   return out;
 }
 
-// 셔터 직전에 담아 둔 원본 장면들을 정지 컷과 똑같이 보정하고 소품을 씌운다.
+// 셔터 직전에 담아 둔 원본 장면들을 정지 컷과 똑같이 꾸민다. 사람은 장면마다 움직이니 배경도 따로 오려낸다.
 export async function movingPaper(doc, shots, W, onStep) {
   await prepare(doc);
   const L = LAYOUTS[doc.layout], H = Math.round(W * L.h / L.w), HOLD = 4, SIDE = 480;
   const eye = await findFaces().catch(() => null);   // 얼굴 인식을 못 쓰면 색감만 입힌다
-  const all = [...new Set(shots)], total = all.reduce((n, s) => n + (s.clip?.length ?? 0), 0), scenes = new Map();
+  const placed = doc.cuts.map((c, i) => c.bg && shots[i].person && shots[i]).filter(Boolean), cutOut = placed.length && await loadCutter().catch(() => null);
+  const total = [...new Set(shots)].reduce((n, s) => n + (s.clip?.length ?? 0), 0), as = (shot, cut) => ({ ...cut, img: renderCut(shot, cut, SIDE) }), reels = [];
   let seen = 0;
-  for (const s of all) {
-    const list = [];
+  // 장면을 하나씩 풀어 꾸미고 바로 놓는다. 쉰 장면을 한꺼번에 쥐고 있으면 아이폰에서 탭이 다시 열릴 수 있다.
+  for (const s of new Set(shots)) {
+    const mine = [0, 1, 2, 3].filter(i => shots[i] === s);
+    for (const i of mine) reels[i] = { still: as(s, doc.cuts[i]), reel: [] };
     for (const blob of s.clip ?? []) {
-      try { const canvas = await blobToCanvas(blob, SIDE); list.push({ canvas, faces: eye ? await eye.still(canvas) : [] }); } catch { /* 못 읽은 장면은 건너뛴다 */ }
+      try {
+        const canvas = await blobToCanvas(blob, SIDE), f = { canvas, faces: eye ? await eye.still(canvas) : [], person: placed.includes(s) && cutOut?.(canvas) || s.person };
+        for (const i of mine) reels[i].reel.push(as(f, doc.cuts[i]));
+        canvas.width = 0; if (f.person && f.person !== s.person) f.person.width = 0;
+      } catch { /* 못 읽은 장면은 건너뛴다 */ }
       onStep(++seen / total); await breathe();
     }
-    scenes.set(s, list);
   }
-  const reels = [];
-  for (let i = 0; i < 4; i++) {
-    const cut = doc.cuts[i], as = shot => ({ ...cut, img: renderCut(shot, doc, i, SIDE) });
-    reels.push({ still: as(shots[i]), reel: scenes.get(shots[i]).map(as) }); await breathe();
-  }
-  for (const list of scenes.values()) for (const f of list) f.canvas.width = 0;
   const count = Math.max(...reels.map(r => r.reel.length)), ink = strokeLayer(W, H, doc.strokes);
   return {
     width: W, height: H, count: count + HOLD, delay: 125,

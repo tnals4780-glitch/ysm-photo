@@ -13,8 +13,8 @@
 <meta property="og:site_name" content="YSM사진관">
 <meta property="og:title" content="YSM사진관 크리스마스 에디션">
 <meta property="og:description" content="커튼을 열고 네 컷을 찍어 크리스마스 사진 한 장으로 만들어요.">
-<meta property="og:url" content="https://tnals4780-glitch.github.io/ysm-photo/">
-<meta property="og:image" content="https://tnals4780-glitch.github.io/ysm-photo/assets/og.jpg">
+<meta property="og:url" content="__SITE_URL__">
+<meta property="og:image" content="__SITE_URL__assets/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
@@ -22,8 +22,8 @@
 <link rel="icon" href="assets/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <link rel="stylesheet" href="vendor/fonts/fonts.css">
-<link rel="stylesheet" href="css-dfae86c8/app.css">
-<script type="module" src="js-dfae86c8/app.js"></script>
+<link rel="stylesheet" href="css/app.css">
+<script type="module" src="js/app.js"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -71,8 +71,7 @@
     <button class="tool push" id="to-pick" type="button" hidden></button>
   </header>
   <div class="stage" id="finder-stage">
-    <div class="finder" id="finder">
-      <canvas id="view" role="img" aria-label="카메라 미리보기"></canvas>
+    <div class="finder" id="finder" role="img" aria-label="카메라 미리보기">
       <div class="drape" id="drape"><i></i><i></i></div>
       <p class="wait" id="wait">카메라를 허용해 주세요</p>
       <div class="flash" id="flash"></div>
@@ -85,20 +84,26 @@
   </div>
   <div class="panel shoot-panel" id="shoot-panel">
     <div class="opts">
-      <fieldset class="seg shapes" id="shoot-layout"><legend>모양</legend></fieldset>
       <fieldset class="seg" id="shoot-timer"><legend>촬영 시간</legend></fieldset>
+      <fieldset class="seg shapes" id="shoot-layout"><legend>모양</legend></fieldset>
     </div>
-    <label class="cam-pick" id="cam-pick" hidden><span>카메라</span><select id="cam-list" name="camera"></select></label>
-    <div class="toggles">
-      <button class="tool" id="swap-cam" type="button" hidden><svg class="ico" aria-hidden="true"><use href="#i-flip"/></svg><span>카메라 바꾸기</span></button>
-      <button class="tool" id="sound" type="button" aria-pressed="true"><svg class="ico" aria-hidden="true"><use href="#i-sound"/></svg><span>소리</span><i class="sw"></i></button>
+    <div class="shoot-tools">
+      <label class="cam-pick" id="cam-pick" hidden><span>카메라</span><select id="cam-list" name="camera"></select></label>
+      <div class="toggles">
+        <button class="tool" id="swap-cam" type="button" hidden><svg class="ico" aria-hidden="true"><use href="#i-flip"/></svg><span>카메라 바꾸기</span></button>
+        <button class="tool" id="sound" type="button" aria-pressed="true"><svg class="ico" aria-hidden="true"><use href="#i-sound"/></svg><span>소리</span><i class="sw"></i></button>
+      </div>
     </div>
-    <div class="row shoot-do"><button class="btn" id="now" type="button">바로 찍기</button><button class="main" id="fire" type="button" disabled><span>촬영 시작</span></button></div>
-    <p class="note" id="shoot-note">6장을 이어서 찍고, 그중 네 장을 골라요.</p>
-  </div>
-  <div class="burst" id="burst" hidden>
-    <ol class="taken" id="taken"></ol>
-    <div class="row"><strong id="nth"></strong><button class="main" id="now2" type="button"><span>바로 찍기</span></button><button class="btn" id="stop" type="button">그만 찍기</button></div>
+    <div class="burst" id="burst" hidden>
+      <ol class="taken" id="taken"></ol>
+      <strong id="nth"></strong>
+    </div>
+    <div class="shoot-actions">
+      <button class="btn" id="now" type="button" disabled><span>바로 찍기</span></button>
+      <button class="main" id="fire" type="button" disabled><span>촬영 시작</span></button>
+      <button class="btn" id="stop" type="button" hidden>그만 찍기</button>
+    </div>
+    <p class="note" id="shoot-note">3초씩 세면서 6장을 찍어요. 기다리지 않으려면 바로 찍기를 누르세요.</p>
   </div>
 </section>
 
@@ -121,7 +126,12 @@
     <button class="tool" id="undo" type="button" disabled><svg class="ico" aria-hidden="true"><use href="#i-undo"/></svg><span>되돌리기</span></button>
     <button class="main small push" id="finish" type="button"><span>완성하기</span></button>
   </header>
-  <div class="stage" id="deco-stage"><div class="paper" id="paper"><canvas id="deco-view" role="img" aria-label="꾸미는 중인 네컷"></canvas></div></div>
+  <div class="stage" id="deco-stage">
+    <div class="paper" id="paper"><canvas id="deco-view" role="img" aria-label="꾸미는 중인 네컷"></canvas></div>
+    <div class="zoom" id="zoom" role="group" aria-label="화면 크기">
+      <button id="zoom-out" type="button" aria-label="화면 축소">−</button><button id="zoom-fit" type="button" aria-label="기본 크기로">100%</button><button id="zoom-in" type="button" aria-label="화면 확대">+</button>
+    </div>
+  </div>
   <div class="cuts" id="cuts"></div>
   <div class="panel">
     <div class="tabs" id="tabs" role="tablist" aria-label="꾸미기 도구"></div>

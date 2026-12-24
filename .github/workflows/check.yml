@@ -7,21 +7,28 @@ permissions:
 jobs:
   mac:
     if: contains(github.event.head_commit.message, 'mac')
-    runs-on: macos-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        kind: [mac-safari, mac-chrome, iphone, ipad]
+        include:
+          - { kind: mac-safari, os: macos-26, ios: '' }
+          - { kind: mac-chrome, os: macos-15, ios: '' }
+          - { kind: iphone, os: macos-26, ios: '26' }
+          - { kind: ipad, os: macos-26, ios: '26' }
+          - { kind: iphone, os: macos-15, ios: '18' }
+          - { kind: ipad, os: macos-15, ios: '18' }
     steps:
       - uses: actions/checkout@v4
       - run: sudo safaridriver --enable
       - run: sw_vers; system_profiler SPDisplaysDataType | grep -i resolution || true; which chromedriver || true
       - run: node check/device.mjs ${{ matrix.kind }}
+        env: { IOS: "${{ matrix.ios }}" }
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.kind }}
+          name: ${{ matrix.kind }}${{ matrix.ios }}
           path: out
   android:
     if: contains(github.event.head_commit.message, 'android')
@@ -31,8 +38,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { kind: android, profile: pixel_7 }
-          - { kind: tablet, profile: pixel_tablet }
+          - { kind: android, profile: pixel_7, gpu: swangle_indirect, nogl: '' }
+          - { kind: tablet, profile: pixel_tablet, gpu: swangle_indirect, nogl: '' }
+          - { kind: android, profile: pixel_7, gpu: swiftshader_indirect, nogl: '1' }
+          - { kind: android, profile: pixel_7, gpu: lavapipe, nogl: '' }
     steps:
       - uses: actions/checkout@v4
       - run: |
@@ -47,10 +56,11 @@ jobs:
           profile: ${{ matrix.profile }}
           ram-size: 4096M
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
+          emulator-options: -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
           script: bash check/android.sh ${{ matrix.kind }}
+        env: { NOGL: "${{ matrix.nogl }}" }
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.kind }}
+          name: ${{ matrix.kind }}-${{ matrix.gpu }}
           path: out

@@ -11,6 +11,7 @@ else
 fi
 echo "$url"; curl -sLo /tmp/cd.zip "$url" && unzip -oq /tmp/cd.zip -d /tmp/cd && export CHROMEDRIVER=$(find /tmp/cd -name chromedriver -type f | head -1)
 adb shell pm grant com.android.chrome android.permission.CAMERA; adb shell pm grant com.android.chrome android.permission.WRITE_EXTERNAL_STORAGE 2>/dev/null
-node check/device.mjs "$1"; code=$?
+mkdir -p "out/$1"; adb logcat -v time > "out/$1/logcat.txt" & (while sleep 5; do echo "$(date +%T) $(free -m | awk 'NR==2{print "남은 메모리 "$7"MB"}') $(uptime | sed 's/.*average/부하/')"; done > "out/$1/memory.txt") &
+node check/device.mjs "$1"; code=$?; sudo dmesg | tail -15 > "out/$1/dmesg.txt"
 adb exec-out screencap -p > "out/$1/99-device.png"; adb shell ls -l /sdcard/Download/
-exit $code
+kill %1 %2 2>/dev/null; exit $code
