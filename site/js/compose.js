@@ -44,7 +44,7 @@ const images = new Map();
 export function loadImage(src) {
   if (!images.has(src)) {
     const img = new Image(); img.src = src;
-    images.set(src, { img, ready: img.decode().then(() => img, () => { images.delete(src); return null; }) });
+    images.set(src, { img, ready: img.decode().then(() => img, () => { if (images.get(src)?.img === img) images.delete(src); return null; }) });
   }
   return images.get(src).ready;
 }
@@ -62,16 +62,43 @@ export const FONTS = [
 ];
 const fontCss = (id, size) => `${FONTS.find(f => f.id === id)?.weight ?? 700} ${size}px "${id}"`;
 
-// 캔버스에 쓸 그림과 글꼴을 미리 준비한다. 글꼴은 쓰는 글자 조각만 받는다. small은 사진을 꾸미지 않은 작은 견본용.
-export async function prepare(doc, small = false) {
-  const f = frameOf(doc), list = [artOf(f, small), letterOf(f, doc.lang).src];
-  if (!small) list.push(letterOf(f, 'ko').src, letterOf(f, 'en').src);   // 언어를 넘길 때 글자가 잠깐 비지 않게 짝도 받아 둔다
-  if (f.over?.includes('bow-top')) list.push(OVER.bow);
-  if (f.over?.includes('snow-cuts')) list.push(OVER.snow);
-  for (const s of doc.stickers) if (s.src) list.push(s.src);
-  if (!small) list.push(...doc.cuts.map(sceneSrc));
-  const fonts = [[doc.font ?? f.font, dateText() + doc.text], ...doc.stickers.filter(s => s.text).map(s => [s.font, s.text])];
-  await Promise.all([small || loadProps(doc), ...list.filter(Boolean).map(loadImage), ...fonts.map(([id, t]) => document.fonts.load(fontCss(id, 40), t).catch(() => {}))]);
+// 캔버스에 쓸 그림과 글꼴을 미리 준비하고, 못 받은 것의 이름을 돌려준다. 글꼴은 쓰는 글자 조각만 받는다. small은 사진을 꾸미지 않은 작은 견본용.
+// late: 저장할 때만 준다. 이것이 끝나면 더 기다리지 않는다.
+export async function prepare(doc, small = false, late = null) {
+  const f = frameOf(doc), list = [[artOf(f, small), '프레임 그림'], [letterOf(f, doc.lang).src, '프레임 글자']];
+  const soon = job => late ? Promise.race([job, late]) : job;
+  if (f.over?.includes('bow-top')) list.push([OVER.bow, '프레임 장식']);
+  if (f.over?.includes('snow-cuts')) list.push([OVER.snow, '프레임 장식']);
+  for (const s of doc.stickers) list.push([s.src, '스티커']);
+  if (!small) list.push(...doc.cuts.map(c => [sceneSrc(c), '배경']));
+  const fonts = [[doc.font ?? f.font, (doc.date || !late ? dateText() : '') + doc.text.trim()], ...doc.stickers.filter(s => s.text).map(s => [s.font, s.text])];
+  const jobs = [
+    ...list.filter(([src]) => src).map(async ([src, name]) => await soon(loadImage(src)) ? null : name),
+    // 글꼴 목록(CSS)을 못 받았으면 load는 빈손으로 성공하므로, 목록에 있는지도 본다
+    ...fonts.filter(([, t]) => t).map(async ([id, t]) => await soon(document.fonts.load(fontCss(id, 40), t).then(() => [...document.fonts].some(x => x.family.replace(/["']/g, '') === id), () => false)) ? null : '글꼴'),
+  ];
+  if (!small) {
+    jobs.push(soon(loadProps(doc)).then(ok => ok ? null : '소품'));
+    for (const lang of ['ko', 'en']) loadImage(letterOf(f, lang).src);   // 언어를 넘길 때 글자가 잠깐 비지 않게 짝도 받되 기다리지는 않는다
+  }
+  return [...new Set((await Promise.all(jobs)).filter(Boolean))];
+}
+// 저장하기 전의 준비. 못 받은 것이 있으면 한 번 더 받아 보고, 그래도 없는 것의 이름을 돌려준다. 모두 합쳐 20초까지만 기다린다.
+export async function prepareToSave(doc) {
+  let timer, over = false; const late = new Promise(ok => { timer = setTimeout(() => { over = true; ok(); }, 20000); });
+  let left = await prepare(doc, false, late);
+  if (left.includes('글꼴') && !over) await renewFonts(late);
+  if (left.length && !over) left = await prepare(doc, false, late);
+  clearTimeout(timer);
+  // 응답 없이 멈춘 그림은 끊어야, 다시 시도할 때 같은 요청에 매달리지 않고 새로 받는다
+  if (left.length) for (const [src, { img }] of images) if (!img.complete) { images.delete(src); img.src = ''; }
+  return left;
+}
+// 한 번 실패한 글꼴은 브라우저가 다시 받지 않는다. 글꼴 CSS를 새로 걸어야 처음부터 받는다.
+async function renewFonts(late) {
+  const old = document.querySelector('link[href$="fonts.css"]'), link = old?.cloneNode(); if (!old) return;
+  const ok = await Promise.race([new Promise(end => { link.onload = () => end(true); link.onerror = () => end(false); old.after(link); }), late]);
+  (ok ? old : link).remove();
 }
 
 const newCut = (shot = null, flip = false) => ({
@@ -192,6 +219,7 @@ function background(ctx, L, frame, small) {
 const round = (path, x, y, w, h, r) => path.roundRect ? path.roundRect(x, y, w, h, r) : path.rect(x, y, w, h);
 
 function footer(ctx, L, frame, doc) {
+  const words = doc.text.trim();   // 빈칸만 넣은 문구는 없는 것으로 본다
   const letter = ready(letterOf(frame, doc.lang).src), font = doc.font ?? frame.font, fit = FONTS.find(f => f.id === font)?.fit ?? 1, cx = L.w * (frame.x ?? .5), ratio = letter ? letter.naturalHeight / letter.naturalWidth : 0;
   // 긴 문구는 눌러 찌그러뜨리지 않고 글자 크기를 줄여 폭에 맞춘다
   const write = (text, size, y, room) => {
@@ -204,15 +232,24 @@ function footer(ctx, L, frame, doc) {
   if (frame.at) {   // 무늬 띠가 있는 배경은 아래에서 잰 자리에 놓고 글은 한 줄로 쓴다
     const w = (frame.letterW ?? 560) * k;
     if (letter) ctx.drawImage(letter, cx - w / 2, L.h - frame.at.letter * k - w * ratio / 2, w, w * ratio);
-    return write([doc.text, doc.date && dateText()].filter(Boolean).join('   '), 44 * k, L.h - frame.at.line * k, L.w * .86);
+    return write([words, doc.date && dateText()].filter(Boolean).join('   '), 44 * k, L.h - frame.at.line * k, L.w * .86);
   }
-  const t = frame.textScale ?? 1, lines = [doc.text && [doc.text, 54 * t, 64 * t], doc.date && [dateText(), 38 * t, 46 * t]].filter(Boolean);
+  const t = frame.textScale ?? 1, room = L.w * (frame.textW ?? .58);
+  // wrap: 옆 그림 때문에 폭을 넓힐 수 없는 프레임은 긴 문구를 둘로 나눈다. 되도록 띄어 쓴 곳에서, 두 줄의 길이가 비슷하게.
+  const split = () => {
+    ctx.font = fontCss(font, 54 * t * k * fit); const wide = s => ctx.measureText(s).width, all = [...words];
+    if (!frame.wrap || wide(words) * .85 <= room) return [words];
+    const cost = i => Math.max(wide(all.slice(0, i).join('').trim()), wide(all.slice(i).join('').trim())) + (all[i] === ' ' ? 0 : room * .15);
+    const i = all.map((_, n) => n).slice(1).reduce((a, b) => cost(b) < cost(a) ? b : a);
+    return [all.slice(0, i).join('').trim(), all.slice(i).join('').trim()];
+  };
+  const lines = [...(words ? split() : []).map((s, _, all) => [s, 54 * t, (all[1] ? 57 : 64) * t]), doc.date && [dateText(), 38 * t, 46 * t]].filter(Boolean);
   const w = letter ? frame.letterW ?? 560 : 0, gap = lines.length ? frame.letterGap ?? 12 : 0, total = w * ratio + gap + lines.reduce((n, l) => n + l[2], 0);
   k = Math.min(k, L.foot.h * .8 / total);   // 띠가 낮은 레이아웃에서는 전체를 줄여 숨 쉴 자리를 남긴다
   let y = L.foot.y + (L.foot.h - total * k) / 2 + (frame.letterY ?? 0) * k;
   if (letter) ctx.drawImage(letter, cx - w * k / 2, y, w * k, w * k * ratio);
   y += (w * ratio + gap) * k;
-  for (const [text, size, lh] of lines) { write(text, size * k, y + lh * k / 2, L.w * (frame.textW ?? .58)); y += lh * k; }
+  for (const [text, size, lh] of lines) { write(text, size * k, y + lh * k / 2, room); y += lh * k; }
 }
 
 // cutAt(i) -> { img, flip, zoom, x, y } 또는 null. 한 컷씩 불러 큰 그림을 여러 장 쥐고 있지 않게 한다.
@@ -307,8 +344,8 @@ export function drawStickers(ctx, W, H, list) {
 
 /* ---- 저장용과 움직이는 네컷 ---- */
 const breathe = () => new Promise(ok => setTimeout(ok));
+// 두 함수 모두 부르기 전에 prepareToSave로 그림과 글꼴을 준비해 둔다
 export async function composeFinal(doc, shots) {
-  await prepare(doc);
   const L = LAYOUTS[doc.layout], out = canvasOf(L.w, L.h), ctx = out.getContext('2d'), cuts = [];
   for (let i = 0; i < 4; i++) {
     const c = L.cuts[i], full = renderCut(shots[i], doc.cuts[i], 1920), box = canvasOf(c.w, c.h);
@@ -347,7 +384,6 @@ export async function movingCut(doc, shots, i, W, alive) {
 
 // 셔터 직전에 담아 둔 원본 장면들을 정지 컷과 똑같이 꾸민다. 사람은 장면마다 움직이니 배경도 따로 오려낸다.
 export async function movingPaper(doc, shots, W, onStep) {
-  await prepare(doc);
   const L = LAYOUTS[doc.layout], H = Math.round(W * L.h / L.w), HOLD = 4, SIDE = 480;
   const eye = await findFaces().catch(() => null);   // 얼굴 인식을 못 쓰면 색감만 입힌다
   const placed = doc.cuts.map((c, i) => c.bg && shots[i].person && shots[i]).filter(Boolean), cutOut = placed.length && await loadCutter().catch(() => null);

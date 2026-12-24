@@ -109,7 +109,7 @@
       <button class="main" id="fire" type="button" disabled><span>촬영 시작</span></button>
       <button class="btn" id="stop" type="button" hidden>그만 찍기</button>
     </div>
-    <p class="note" id="shoot-note">5초마다 6장을 찍고 4장을 골라요.</p>
+    <p class="note" id="shoot-note"><span id="shoot-say">5초마다 6장을 찍고 4장을 골라요.</span> <span id="shape-say" hidden>작은 세 컷은 가운데만 나와요.</span></p>
   </div>
 </section>
 
@@ -119,7 +119,7 @@
   </header>
   <div class="stage"><canvas id="pick-view" role="img" aria-label="고른 사진으로 만든 네컷 미리보기"></canvas></div>
   <div class="panel">
-    <div class="panel-head"><h1 tabindex="-1">네 장을 골라 주세요</h1><p id="pick-note"></p></div>
+    <div class="panel-head"><h1 tabindex="-1">사진 고르기</h1><p id="pick-note"></p></div>
     <ul class="shots" id="shots"></ul>
     <div class="panel-foot"><button class="btn" id="add-files" type="button">사진 추가</button><button class="main" id="to-deco" type="button"><span>꾸미러 가기</span></button></div>
   </div>

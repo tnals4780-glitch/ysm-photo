@@ -21,7 +21,7 @@ const round = v => Math.round(v * 1e4) / 1e4;
 
 export function createEditor({ $, toast, shapeOf }) {
   const stage = $('deco-stage'), paper = $('paper'), canvas = $('deco-view'), ctx = canvas.getContext('2d'), body = $('tabbody');
-  let doc, shots = [], tab = 'frame', cut = null, open = false, sel = null, dragging = false, raw = false, zoom = 1, gliding = false;   // cut: 고른 컷, null이면 전체. gliding: 화면을 밀거나 확대하는 중
+  let doc, shots = [], tab = 'frame', cut = null, open = false, sel = null, dragging = false, raw = false, zoom = 1, gliding = false, locked = false;   // locked: 완성하는 중. cut: 고른 컷, null이면 전체. gliding: 화면을 밀거나 확대하는 중
   let hist = [], cache = [], base = null, ink = null, raf = 0, stale = true, inkStale = true, looking = Promise.resolve(), cutting = looking, session = 0;
   let view = { x: 0, y: 0, w: 1, h: 1 }, full = { x: 0, y: 0, w: 1, h: 1 };   // 네컷에서 보이는 부분(0~1), 네컷 한 장이 #paper 안에서 차지하는 자리(화면 px)
   let faceState = 'wait';
@@ -35,7 +35,7 @@ export function createEditor({ $, toast, shapeOf }) {
     $('undo').disabled = hist.length < 2;
   }
   function undo() {
-    if (!open || hist.length < 2 || finger.size) return;
+    if (!open || locked || hist.length < 2 || finger.size) return;
     hist.pop(); Object.assign(doc, JSON.parse(hist.at(-1)));
     if (!doc.stickers.some(s => s.id === sel)) sel = null;
     $('undo').disabled = hist.length < 2;
@@ -331,7 +331,7 @@ export function createEditor({ $, toast, shapeOf }) {
       free.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && !mine()) add.click(); };
       const fonts = (value, onpick) => {
         const box = el('div', { className: 'line' }, ...FONTS.map(f => {
-          const b = opt(el('span', {}, f.name), value === f.id, () => { press(box, b); onpick(f.id); }); b.style.cssText = `font-family:"${f.id}";font-weight:${f.weight};padding:0 12px;font-size:16px`; return b;
+          const b = opt(el('span', {}, f.name), value === f.id, () => { press(box, b); onpick(f.id); }); b.style.cssText = `font-family:"${f.id}";font-weight:${f.weight};padding:0 12px;font-size:${16 * (f.fit ?? 1)}px`; return b;
         }));
         return box;
       };
@@ -364,7 +364,10 @@ export function createEditor({ $, toast, shapeOf }) {
         toast(`${TABS.find(t => t[0] === tab)[1]}을 네 컷에 똑같이 넣었어요.`);
       } }, '네 컷에 똑같이'));
     }
+    // 판을 새로 그려도 키보드 초점은 같은 단추에 남긴다. 화살표로 이어서 고를 수 있어야 한다
+    const spots = () => [...body.querySelectorAll('button, input')], same = n => n && n.tagName + (n.getAttribute('aria-label') ?? n.textContent), old = document.activeElement, i = spots().indexOf(old);
     body.replaceChildren(...kids); body.scrollTop = top;
+    const next = spots()[i]; if (next && same(next) === same(old)) next.focus({ preventScroll: true });
   }
 
   const tabButtons = TABS.map(([id, name]) => el('button', { type: 'button', role: 'tab', id: 'tab-' + id, 'aria-controls': 'tabbody', onclick: () => choose(id) }, name));
@@ -585,6 +588,8 @@ export function createEditor({ $, toast, shapeOf }) {
     },
     close() { open = false; session++; cancelAnimationFrame(raf); raf = 0; for (const c of [...cache.map(x => x?.img), base, ink, done]) if (c) c.width = 0; cache = []; base = ink = done = null; finger.clear(); grab = null; for (const b of boxes.values()) b.remove(); boxes.clear(); },
     forget() { doc = null; shots = []; hist = []; body.replaceChildren(); $('cuts').replaceChildren(); },
+    // 완성하는 동안 무대와 조작판을 못 누르게 한다. 나가는 단추는 그대로 둔다.
+    lock(on) { locked = on; for (const n of [$('undo'), ...$('decorate').querySelectorAll(':scope > :not(.bar)')]) n.inert = on; },
     // 저장 전에 얼굴 찾기와 오려내기를 기다린다. 너무 오래 걸리면 없이라도 만들고 알린다.
     async settled() {
       const late = job => Promise.race([job.then(() => false), new Promise(r => setTimeout(() => r(true), 15000))]);

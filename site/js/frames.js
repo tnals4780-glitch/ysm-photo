@@ -20,13 +20,13 @@ export const LAYOUTS = {
 
 // art: 1200x3600 배경 그림. 없으면 color 단색.
 // radius: 컷 모서리, line: 컷 테두리, ink와 font: 날짜와 문구, over: 덧붙이는 장식
-// letter: 글자 장식 이름, lang: 그 장식의 원래 언어(없으면 영어). letterW(폭), letterY(위아래 이동), letterGap(날짜와의 간격), textScale(글 크기 배율), textW(문구 폭 비율), x(가운데 자리 비율)는 네컷 폭 1200 기준 px
+// letter: 글자 장식 이름, lang: 그 장식의 원래 언어(없으면 영어). letterW(폭), letterY(위아래 이동), letterGap(날짜와의 간격), textScale(글 크기 배율), textW(문구 폭 비율), wrap(긴 문구를 두 줄로), x(가운데 자리 비율)는 네컷 폭 1200 기준 px
 // at: 아래 끝에서 잰 글자 장식과 글의 자리(폭 1200 기준 px)
 export const FRAMES = [
   { id: 'velvet', name: '벨벳 커튼', art: 'assets/frames/velvet.webp', color: '#8C1529', radius: 14, line: { w: 6, color: '#F3B94D' }, letter: 'velvet', ink: '#F6D58E', font: 'Gowun Batang', over: ['bow-top'] },
   { id: 'night', lang: 'ko', textW: .54, name: '눈 오는 밤', art: 'assets/frames/night.webp', color: '#1B2A4A', radius: 28, letter: 'night', ink: '#EEF3F1', font: 'NanumSquareRound', over: ['snow-cuts'] },
   { id: 'ginger', textW: .48, name: '진저 쿠키', art: 'assets/frames/ginger.webp', color: '#B9743A', radius: 40, line: { w: 14, color: '#FFFDF8' }, letter: 'ginger', ink: '#FFFDF8', font: 'NanumSquareRound' },
-  { id: 'post', letterW: 350, letterY: -22, letterGap: 4, textScale: .82, x: .42, textW: .39, name: '산타 우체국', art: 'assets/frames/post.webp', color: '#F3EBDD', radius: 6, letter: 'post', ink: '#7D1425', font: 'Gowun Batang' },
+  { id: 'post', letterW: 350, letterY: -22, letterGap: 4, textScale: .82, x: .42, textW: .39, wrap: true, name: '산타 우체국', art: 'assets/frames/post.webp', color: '#F3EBDD', radius: 6, letter: 'post', ink: '#7D1425', font: 'Gowun Batang' },
   { id: 'knit', at: { letter: 186, line: 54 }, name: '스키장 니트', art: 'assets/frames/knit.webp', color: '#A3182F', radius: 20, line: { w: 10, color: '#EEF3F1' }, letter: 'knit', ink: '#EEF3F1', font: 'NanumSquareRound' },
   { id: 'silent', name: '고요한 밤', art: 'assets/frames/silent.webp', color: '#F4F6F4', radius: 4, letter: 'silent', ink: '#1F4B3F', font: 'Gowun Batang' },
   { id: 'pine', name: '솔잎', color: '#1F4B3F', radius: 4, letter: 'velvet', ink: '#EEF3F1', font: 'Gowun Batang' },

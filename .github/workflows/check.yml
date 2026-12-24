@@ -25,7 +25,7 @@ jobs:
           bad=0
           for one in ${{ matrix.list }}; do
             k=${one%%:*}; v=${one##*:}
-            IOS=$v node check/device.mjs $k || bad=1
+            IOS=$v node check/device.mjs $k || { grep -q '^통과' "out/$k/log.txt" && bad=1 || { echo '브라우저가 뜨지 않아 한 번 더'; pkill safaridriver || true; IOS=$v node check/device.mjs $k || bad=1; }; }
             mv "out/$k" "out/$k$v" 2>/dev/null || true
             pkill safaridriver || true; xcrun simctl shutdown all || true
           done

@@ -4,7 +4,7 @@ import { openCamera, closeCamera, listCameras, grabFrame, canvasToBlob, blobToCa
 import * as sound from './sound.js';
 import { env, touch, openExternal } from './inapp.js';
 import { canShareFile, shareFile, download, copyText, qrCanvas } from './save.js';
-import { wide, el, icon, pad, dateText, newDoc, prepare, drawPaper, findFaces, composeFinal, movingPaper, movingCut } from './compose.js';
+import { wide, el, icon, pad, dateText, newDoc, prepare, prepareToSave, drawPaper, findFaces, composeFinal, movingPaper, movingCut } from './compose.js';
 import { createEditor } from './decorate.js';
 
 const $ = id => document.getElementById(id);
@@ -23,7 +23,7 @@ const can = {
   pick: () => shots.length > 0, decorate: () => pickedEnough(), result: () => freshResult(),
 };
 const enter = { start: enterStart, shoot: enterShoot, pick: enterPick, decorate: enterDecorate, result: enterResult };
-const leave = { shoot: leaveShoot, decorate: () => editor.close(), result: () => { dropGif(); stopPeek(); } };
+const leave = { shoot: leaveShoot, decorate: () => { making++; lock(false); editor.close(); }, result: () => { dropGif(); stopPeek(); } };
 
 // 결과는 그때의 사진과 꾸민 내용으로만 유효하다. 하나라도 바뀌면 버린다.
 const recipe = () => JSON.stringify([picks.map(id => [id, shots.find(s => s.id === id)?.rev]), doc]);
@@ -68,7 +68,8 @@ function toast(text) {
 function dialog(title, body, buttons, onClose, look = '') {
   const d = $('dlg'); d.className = look;
   $('dlg-title').textContent = title; $('dlg-body').replaceChildren(...body); $('dlg-foot').replaceChildren(...buttons);
-  d.onclose = () => { d.onclose = null; onClose?.(); };
+  // 닫힘은 조금 늦게 알려 온다. 그사이 새 창이 떴으면 앞 창의 것이니 넘긴다. 닫은 창에는 사진을 남기지 않는다.
+  d.onclose = () => { if (d.open) return; d.onclose = null; onClose?.(); $('dlg-body').replaceChildren(); };
   d.showModal();
 }
 const btn = (text, onclick, main) => el('button', { type: 'button', className: main ? 'main small' : 'btn', onclick }, el('span', {}, text));
@@ -169,7 +170,7 @@ function savedTimer(v) {
   } catch {}
 }
 
-for (const [id, L] of Object.entries(LAYOUTS)) $('shoot-layout').append(radio('layout', id, id === doc.layout, () => { doc.layout = id; fitFinder(); }, shapeOf(L), el('span', { className: 'nm' }, L.name)));
+for (const [id, L] of Object.entries(LAYOUTS)) $('shoot-layout').append(radio('layout', id, id === doc.layout, () => { doc.layout = id; syncShoot(); fitFinder(); }, shapeOf(L), el('span', { className: 'nm' }, L.name)));
 for (const n of [3, 5, 10]) $('shoot-timer').append(radio('timer', n, n === timer, () => { timer = n; savedTimer(n); syncShoot(); }, el('span', {}, `${n}초`)));
 function radio(name, value, checked, onpick, ...face) {
   return el('label', {}, el('input', { type: 'radio', name, value, checked, onchange: onpick }), ...face);
@@ -320,7 +321,8 @@ function syncShoot() {
     : n >= BURST ? ['새로 6장 촬영', '전에 찍은 6장을 지우고 다시 찍어요.']
     : n ? ['이어서 촬영', `${timer}초마다 남은 ${BURST - n}장을 이어 찍어요.${pc}`]
     : ['촬영 시작', `${timer}초마다 6장을 찍고 4장을 골라요.${pc}`];
-  $('fire').querySelector('span').textContent = label; $('shoot-note').textContent = note;
+  $('fire').querySelector('span').textContent = label; $('shoot-say').textContent = note;
+  $('shape-say').hidden = doc.layout !== 'feature'; $('shoot-panel').classList.toggle('has-shots', n > 0);
   $('to-pick').hidden = !shots.length || !!retake; $('to-pick').textContent = `고르러 가기 (${shots.length}장)`;
   $('taken').replaceChildren(...Array.from({ length: quota() }, (_, i) => { const s = bursted()[i]; return el('li', {}, s ? thumb(s) : null); }));
   $('burst').hidden = !(on || n > 0);
@@ -334,7 +336,9 @@ $('to-pick').onclick = async () => { await tail; if (screen === 'shoot') go('pic
 const shootNow = () => { if (!burst) snap(); else if (performance.now() - burst.zero > 500) burst.now = true; };
 $('now').onclick = shootNow;
 $('fire').onclick = startBurst;
-$('stop').onclick = () => { stopBurst(); if (!retake && shots.length) go('pick'); };
+// 셔터가 이미 눌렸으면 그 장을 다 담은 뒤 멈춘다
+$('stop').onclick = () => { if (burst?.saving) burst.stop = true; else if (burst) endBurst(); };
+function endBurst() { stopBurst(); if (!retake && shots.length) go('pick'); }
 // 스페이스는 바로 찍기. 키보드로 옮겨 다니는 중인 단추에서는 그 단추를 누르는 키로 남겨 둔다.
 let spaceShot = false;
 addEventListener('keydown', e => {
@@ -361,6 +365,7 @@ async function startBurst() {
       await capture(run);
       if (burst !== run) return;
       if (retake) { stopBurst(); return history.back(); }
+      if (run.stop) return endBurst();
       syncShoot();
       if (bursted().length < BURST) for (let t = 0; t < 700 && !run.now; t += 35) await wait(35);   // 숨 돌리는 사이에도 바로 찍기는 기다리지 않는다
     }
@@ -369,7 +374,8 @@ async function startBurst() {
     if (burst === run) { stopBurst(); go('pick'); }
   } catch (e) {
     console.warn(e); if (burst !== run) return;
-    stopBurst(); toast('사진을 담지 못했어요. 다시 찍어 주세요.');
+    if (run.stop) endBurst(); else stopBurst();
+    toast('사진을 담지 못했어요. 다시 찍어 주세요.');
   }
 }
 // 조작판이 사라질 때 카메라가 튀지 않게 있던 자리에서 이어서 움직인다
@@ -432,10 +438,11 @@ function keepClip() {
 }
 async function capture(run) {
   if (!run.now) run.zero = performance.now();
-  run.now = false;
+  run.now = false; run.saving = true;
   const shot = expose(reel);
   $('count').textContent = ''; $('shoot').classList.remove('lit');
   const got = await shot;
+  run.saving = false;
   if (burst === run) store(got);
 }
 async function expose(clip) {
@@ -495,8 +502,10 @@ function syncPick() {
     tag.hidden = !n; tag.textContent = n || '';
     b.setAttribute('aria-pressed', String(!!n)); b.setAttribute('aria-label', `${b.no}번째 사진${n ? `, ${n}번 컷으로 고름` : ''}`);
   }
+  const left = Math.min(4, shots.length) - picks.length, count = n => ['', '한', '두', '세', '네'][n] + ' 장';
   $('to-deco').disabled = !pickedEnough();
-  $('pick-note').textContent = shots.length < 4 ? `네 장보다 적으면 ${pickedEnough() ? '고른 사진을 돌려' : '다 고른 뒤 돌려'} 채워요.` : picks.length < 4 ? `${4 - picks.length}장 더 골라 주세요. 누른 순서대로 들어가요.` : '누른 순서대로 들어가요.';
+  $('pick').querySelector('h1').textContent = left ? `${count(left)} 더 골라 주세요` : `${count(picks.length)}을 골라 뒀어요`;
+  $('pick-note').textContent = left ? '누른 순서대로 들어가요.' : shots.length < 4 ? '빈 칸은 같은 사진으로 채워요.' : '바꾸려면 고른 사진을 눌러 빼세요.';
   drawPick();
 }
 let pickRun = 0;
@@ -528,27 +537,42 @@ function enterDecorate() {
   for (const s of shots) if (!list.includes(s)) { if (s.canvas) s.canvas.width = 0; s.canvas = null; s.person = undefined; }   // 고르지 않은 원본은 내려놓는다
   editor.open(doc, list);
 }
+// 저장에 쓸 그림과 글꼴을 모은다. 빠진 것이 있으면 ask로 묻는다('again', 'asis', 그만두면 null). 만들어도 되면 true
+async function gather(ask) {
+  for (;;) {
+    const miss = await prepareToSave(doc); if (!miss.length) return true;
+    const say = await ask(`못 받은 것: ${miss.join(', ')}. 인터넷 연결을 확인하고 다시 시도해 주세요. 그대로 두면 그림은 빠지고 글꼴은 다른 모양으로 나와요.`);
+    if (say !== 'again') return say === 'asis';
+  }
+}
+const askMissing = text => new Promise(ok => {
+  const end = v => () => { ok(v); $('dlg').close(); };
+  dialog('다 받지 못했어요', [el('p', {}, text)], [btn('그대로 저장', end('asis')), btn('다시 시도', end('again'), true)], () => ok(null));
+});
+let making = 0;   // 완성 작업의 번호. 꾸미기를 나가면 올려서 하던 작업을 버린다
+function lock(on) { $('finish').disabled = on; $('finish').querySelector('span').textContent = on ? '만드는 중…' : '완성하기'; editor.lock(on); }
 $('finish').onclick = async () => {
-  const label = $('finish').querySelector('span'), button = $('finish');
-  if (button.disabled) return;
-  button.disabled = true;
-  const mine = era;
+  if ($('finish').disabled) return;
+  const mine = era, job = ++making, gone = () => job !== making || mine !== era;
+  lock(true);
   try {
-    label.textContent = '만드는 중…';
     await editor.settled();
-    if (mine !== era) return;
+    if (gone() || !await gather(text => gone() ? null : askMissing(text)) || gone()) return;
     const made = recipe(), paper = await composeFinal(doc, four());
     const blob = await canvasToBlob(paper, 'image/jpeg', .95); paper.width = 0;
-    if (screen !== 'decorate' || mine !== era) return;
+    if (gone()) return;
     dropResult();
     const d = new Date(), name = `ysm-photo-${dateText(d).replaceAll('.', '')}-${pad(d.getHours())}${pad(d.getMinutes())}.jpg`;
     result = { recipe: made, file: new File([blob], name, { type: 'image/jpeg' }), url: URL.createObjectURL(blob) };
     saved = false;
     $('photo').src = result.url; await $('photo').decode().catch(() => {});
+    if (gone()) return;
+    // 잠그기 전에 시작된 일(스티커 받기, 늦은 얼굴 맞춤)이 꾸밈을 바꿨으면 사진과 어긋난다. 꾸미기에 남아 다시 만들게 한다
+    if (!freshResult()) return toast('그사이 꾸민 내용이 바뀌었어요. 완성하기를 다시 눌러 주세요.');
     fresh = true; go('result');
   } catch (e) {
-    console.warn(e); toast('사진을 만들지 못했어요. 다른 탭이나 앱을 닫고 다시 눌러 주세요.');
-  } finally { button.disabled = false; label.textContent = '완성하기'; }
+    console.warn(e); if (!gone()) toast('사진을 만들지 못했어요. 다른 탭이나 앱을 닫고 다시 눌러 주세요.');
+  } finally { if (job === making) lock(false); }
 };
 
 /* ---- 결과 ---- */
@@ -627,7 +651,7 @@ function reset() {
   editor.close(); editor.forget();
   shots.forEach(dropShot); shots = []; picks = []; doc = newDoc(); saved = false; retake = null; reel = [];
   dropResult(); $('shots').replaceChildren(); $('taken').replaceChildren(); $('photo').removeAttribute('src');
-  for (const c of [$('pick-view'), $('deco-view')]) c.width = c.height = 1;
+  for (const c of [$('pick-view'), $('deco-view'), $('gif-view')]) c.width = c.height = 1;
   if (back) history.go(-back); else show('start');
 }
 function dropResult() { dropGif(); stopPeek(); if (result) URL.revokeObjectURL(result.url); result = null; $('sheet').replaceChildren(); }
@@ -652,6 +676,12 @@ $('gif').onclick = async () => {
   const job = ++gifJob, bar = el('progress', { max: 1, value: 0, 'aria-label': '만드는 정도' }), say = el('p', { role: 'status' }, '찍기 직전의 움직임을 모으고 있어요.');
   dialog('움직이는 네컷', [say, bar], [closeBtn()], dropGif);
   try {
+    const ask = text => new Promise(ok => {
+      const before = say.textContent, end = v => () => { say.textContent = before; bar.hidden = false; $('dlg-foot').replaceChildren(closeBtn()); ok(v); };
+      if (job !== gifJob) return ok(null);
+      say.textContent = text; bar.hidden = true; $('dlg-foot').replaceChildren(btn('그대로 만들기', end('asis')), btn('다시 시도', end('again'), true));
+    });
+    if (!await gather(ask) || job !== gifJob) return;
     const { makeGif } = await import('./gif.js');
     const plan = await movingPaper(doc, four(), doc.layout === 'strip' ? 400 : 600, p => { if (job !== gifJob) throw Error('stop'); bar.value = p * .6; });
     const blob = await makeGif({ ...plan, draw(ctx, i) { if (job !== gifJob) throw Error('stop'); plan.draw(ctx, i); }, onProgress(p) { bar.value = .6 + p * .4; } });
