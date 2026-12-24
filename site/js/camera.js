@@ -78,18 +78,8 @@ function shrink(source, w, h, maxSide) {
 
 export const grabFrame = (video, maxSide = 1920) => shrink(video, video.videoWidth, video.videoHeight, maxSide);
 
-const encode = (canvas, type, quality) => new Promise(ok => canvas.toBlob(ok, type, quality));
-export async function canvasToBlob(canvas, type = 'image/jpeg', quality = 0.92) {
-  let blob = await encode(canvas, type, quality);
-  if (!blob && canvas.width) {   // 그래픽 가속 캔버스를 JPG로 못 바꾸는 맥 사파리가 있다. 읽기용 캔버스로 옮기면 된다
-    const copy = document.createElement('canvas');
-    copy.width = canvas.width; copy.height = canvas.height;
-    copy.getContext('2d', { willReadFrequently: true }).drawImage(canvas, 0, 0);
-    blob = await encode(copy, type, quality); copy.width = 0;
-  }
-  if (!blob) throw Error('encode');
-  return blob;
-}
+export const canvasToBlob = (canvas, type = 'image/jpeg', quality = 0.92) =>
+  new Promise((ok, no) => canvas.toBlob(b => b ? ok(b) : no(Error('encode')), type, quality));
 
 export async function blobToCanvas(blob, maxSide = 1920) {
   const img = new Image(), url = URL.createObjectURL(blob);

@@ -10,8 +10,12 @@ const wait = ms => new Promise(r => setTimeout(r, ms)), sh = c => { try { return
 
 /* 사이트 서버: localhost라야 카메라를 쓸 수 있다 */
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', wasm: 'application/wasm', webp: 'image/webp', png: 'image/png', jpg: 'image/jpeg', woff2: 'font/woff2', webmanifest: 'application/manifest+json' };
+let plainCanvas = false;   // true면 시험 서버가 모든 2D 캔버스를 가속 없이 열게 하는 스크립트를 맨 앞에 끼운다. 사이트 파일은 그대로다
+const PLAIN = `const real = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (t, o) { return real.call(this, t, t === '2d' ? { ...o, willReadFrequently: true } : o); };`;
 http.createServer((q, r) => {
   let p = decodeURIComponent(new URL(q.url, 'http://x').pathname); if (p.endsWith('/')) p += 'index.html';
+  if (p === '/check-plain.js') { r.writeHead(200, { 'content-type': 'text/javascript' }); return r.end(PLAIN); }
+  if (plainCanvas && p === '/index.html') { r.writeHead(200, { 'content-type': TYPES.html }); return r.end(fs.readFileSync('site/index.html', 'utf8').replace('<script type="module"', '<script src="/check-plain.js"></script>\n<script type="module"')); }
   const f = path.join('site', path.normalize(p)); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'content-type': TYPES[path.extname(f).slice(1)] ?? 'application/octet-stream', 'content-length': fs.statSync(f).size }); fs.createReadStream(f).pipe(r);
 }).listen(8080);
@@ -94,6 +98,8 @@ const encodes = async where => say(`  JPG 만들기(${where}): ` + JSON.stringif
   }
   return out;
 }).catch(e => e.message)));
+// 그래픽 가속 캔버스가 이 컴퓨터에서 정말 그려지는지. 애플 칩 가상 맥의 사파리는 그려도 비어 있고 JPG도 만들지 못한다. 사이트와 상관없는 확인이다
+const canvasWorks = () => js(() => { const a = document.createElement('canvas'); a.width = 1920; a.height = 1080; const g = a.getContext('2d'); g.fillStyle = '#c03020'; g.fillRect(0, 0, 1920, 1080); const b = document.createElement('canvas'); b.width = 192; b.height = 108; const h = b.getContext('2d', { willReadFrequently: true }); h.drawImage(a, 0, 0, 192, 108); const red = h.getImageData(9, 9, 1, 1).data[0]; return new Promise(r => a.toBlob(x => r({ 옮긴빨강: red, JPG: !!x }), 'image/jpeg')); });
 const photo = f => fs.readFileSync(path.join('check/photos', f + '.jpg')).toString('base64');
 const grab = async (sel, file) => { const b = await js(async s => { const r = await fetch(document.querySelector(s).src), b = new Uint8Array(await r.arrayBuffer()); let t = ''; for (let i = 0; i < b.length; i += 32768) t += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(t); }, sel), buf = Buffer.from(b, 'base64'); fs.writeFileSync(path.join(out, file), buf); return buf; };
 const jpeg = b => b[0] === 0xFF && b[1] === 0xD8 && b.at(-2) === 0xFF && b.at(-1) === 0xD9;
@@ -102,6 +108,7 @@ try {
   if (!touch) await S('POST', '/window/rect', { x: 0, y: 0, width: 1440, height: 900 }).catch(e => say(e.message));
   /* ---- 1. 카메라로 찍고 움직이는 네컷까지 ---- */
   await open(); say('크기 ' + JSON.stringify(await js(() => ({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio, ua: navigator.userAgent, 터치: navigator.maxTouchPoints, 공유: !!navigator.canShare?.({ files: [new File(['x'], 'a.jpg', { type: 'image/jpeg' })] }) }))));
+  if (kind === 'mac-safari') { const c = await canvasWorks(); say('가속 캔버스 ' + JSON.stringify(c)); if (c.옮긴빨강 < 150 || !c.JPG) { plainCanvas = true; say('참고: 이 가상 컴퓨터는 가속 캔버스가 고장이라, 시험에서만 가속을 끄고 이어 간다'); await open(); } }
   { const why = await glWorks(); gl = !why; say('WebGL2 ' + (why || '정상')); }
   await wait(1500); await shot('start'); await load('첫 화면'); check(await js(() => { const a = document.querySelector('.arch').getBoundingClientRect(); return a.width > 100 && a.height > 120; }), '커튼이 보인다'); await tap('#go-shoot');
   await until(() => !document.getElementById('fire').disabled || !document.getElementById('trouble').hidden, 40000, '카메라');
