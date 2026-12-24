@@ -82,7 +82,9 @@ async function open() {
   });
   await until(() => typeof document.getElementById('go-shoot').onclick === 'function', 30000, '첫 화면');
 }
-const errors = async where => { const l = (await js(() => window.errs)).filter(e => !/INFO|XNNPACK|odml|OpenGL|Graph successfully|gl_context|landmark_projection|inference_feedback|Feedback manager|NORM_RECT|unsupported in/i.test(e)); check(!l.length, `${where}: 오류 없음 ${l.slice(0, 4).join(' | ').slice(0, fox ? 6000 : 500)}`); };
+const errors = async where => { const l = (await js(() => window.errs)).filter(e => !/INFO|XNNPACK|odml|OpenGL|Graph successfully|gl_context|landmark_projection|inference_feedback|Feedback manager|NORM_RECT|unsupported in/i.test(e) && (gl || !/^warn (null|WebGL2 없음)$/.test(e))); check(!l.length, `${where}: 오류 없음 ${l.slice(0, 4).join(' | ').slice(0, fox ? 6000 : 500)}`); };
+let gl = true;   // 이 컴퓨터에서 WebGL2가 정말 도는지. 사이트 코드와 따로 확인한다. 받자마자 끊기는 가상 그래픽도 없는 것으로 본다
+const glWorks = () => js(async () => { const g = document.createElement('canvas').getContext('webgl2'); if (!g) return '없음'; const s = g.createShader(g.VERTEX_SHADER); g.shaderSource(s, '#version 300 es\nvoid main(){gl_Position=vec4(0);}'); g.compileShader(s); const ok = g.getShaderParameter(s, g.COMPILE_STATUS); await new Promise(r => setTimeout(r, 500)); return g.isContextLost() ? '끊김' : ok ? '' : '셰이더 실패 ' + g.getShaderInfoLog(s); });
 const photo = f => fs.readFileSync(path.join('check/photos', f + '.jpg')).toString('base64');
 const grab = async (sel, file) => { const b = await js(async s => { const r = await fetch(document.querySelector(s).src), b = new Uint8Array(await r.arrayBuffer()); let t = ''; for (let i = 0; i < b.length; i += 32768) t += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(t); }, sel), buf = Buffer.from(b, 'base64'); fs.writeFileSync(path.join(out, file), buf); return buf; };
 const jpeg = b => b[0] === 0xFF && b[1] === 0xD8 && b.at(-2) === 0xFF && b.at(-1) === 0xD9;
@@ -91,6 +93,7 @@ try {
   if (!touch) await S('POST', '/window/rect', { x: 0, y: 0, width: 1440, height: 900 }).catch(e => say(e.message));
   /* ---- 1. 카메라로 찍고 움직이는 네컷까지 ---- */
   await open(); say('크기 ' + JSON.stringify(await js(() => ({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio, ua: navigator.userAgent, 터치: navigator.maxTouchPoints, 공유: !!navigator.canShare?.({ files: [new File(['x'], 'a.jpg', { type: 'image/jpeg' })] }) }))));
+  { const why = await glWorks(); gl = !why; say('WebGL2 ' + (why || '정상')); }
   await wait(1500); await shot('start'); await load('첫 화면'); check(await js(() => { const a = document.querySelector('.arch').getBoundingClientRect(); return a.width > 100 && a.height > 120; }), '커튼이 보인다'); await tap('#go-shoot');
   await until(() => !document.getElementById('fire').disabled || !document.getElementById('trouble').hidden, 40000, '카메라');
   if (await seen('#trouble')) {
@@ -116,7 +119,7 @@ try {
   const feed = () => js((...l) => { const d = new DataTransfer(); l.forEach((b, i) => { const s = atob(b), u = new Uint8Array(s.length); for (let k = 0; k < s.length; k++) u[k] = s.charCodeAt(k); d.items.add(new File([u], `p${i}.jpg`, { type: 'image/jpeg' })); }); const f = document.getElementById('files'); f.files = d.files; f.dispatchEvent(new Event('change', { bubbles: true })); }, photo('group'), photo('front'), photo('glasses'), photo('front'));
   await feed();
   await until(() => !document.getElementById('pick').hidden && document.querySelectorAll('.shot').length === 4, 30000, '사진 불러오기'); await tap('#to-deco'); await wait(2500); await shot('deco');
-  const gl = await js(() => !!document.createElement('canvas').getContext('webgl2')); say('> 보정, WebGL2 ' + gl);
+  say('> 보정, WebGL2 ' + gl);
   if (fox) say('  얼굴 찾기 방식: ' + JSON.stringify(await js(async () => {
     const base = new URL('vendor/mediapipe/', location.href).href, { FaceLandmarker, FilesetResolver } = await import(base + 'vision_bundle.mjs'), files = await FilesetResolver.forVisionTasks(base.slice(0, -1));
     const model = new Uint8Array(await (await fetch(base + 'face_landmarker.task')).arrayBuffer()), i = document.querySelector('.shot img') || document.images[0], c = document.createElement('canvas'); c.width = 640; c.height = 480; c.getContext('2d').drawImage(i, 0, 0, 640, 480);

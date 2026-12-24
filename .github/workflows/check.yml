@@ -51,6 +51,21 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "save-${{ matrix.os }}", path: out, retention-days: 7 }
+  safari:
+    if: contains(github.event.head_commit.message, 'save-safari')
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo safaridriver --enable; sw_vers; system_profiler SPDisplaysDataType || true
+      - run: node check/device.mjs mac-safari
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "safari-${{ matrix.os }}", path: out, retention-days: 7 }
   android:
     if: contains(github.event.head_commit.message, 'android')
     runs-on: ubuntu-latest
