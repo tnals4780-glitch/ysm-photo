@@ -13,7 +13,7 @@ function mapError(e) {
   const n = e && e.name;
   let code = 'unknown';
   if (n === 'NotAllowedError' || n === 'SecurityError' || n === 'PermissionDeniedError') code = 'denied';
-  else if (n === 'NotFoundError' || n === 'DevicesNotFoundError') code = 'notfound';
+  else if (n === 'NotFoundError' || n === 'DevicesNotFoundError' || n === 'OverconstrainedError') code = 'notfound';
   else if (n === 'NotReadableError' || n === 'AbortError' || n === 'TrackStartError') code = 'busy';
   return new CameraError(code, (e && e.message) || code);
 }
@@ -28,8 +28,8 @@ async function getStream(facing, deviceId) {
   const tries = [
     { video: { ...target, width: { ideal: 1920 }, height: { ideal: height } }, audio: false },
     { video: { ...target }, audio: false },
-    { video: true, audio: false },
   ];
+  if (!deviceId) tries.push({ video: true, audio: false });   // 고른 카메라가 없어졌을 때 말없이 다른 카메라를 켜지 않는다
   let last;
   for (const c of tries) {
     try {
@@ -40,6 +40,15 @@ async function getStream(facing, deviceId) {
     }
   }
   throw mapError(last);
+}
+
+// 윈도우 "휴대폰 연결", 맥의 아이폰 카메라, 방송 프로그램이 만드는 카메라. 노트북에 달린 카메라가 있으면 그쪽을 먼저 쓴다.
+const BORROWED = /virtual|가상|phone|아이폰|galaxy|갤럭시|ipad|droidcam|iriun|epoccam|ivcam|\bcamo\b|\bobs\b|manycam|snap camera|desk view|데스크/i;
+
+// 빌려 온 카메라가 잡힐 상황이면 이 기기에 달린 카메라를 돌려준다. label이 없으면 목록 맨 앞(브라우저 기본값)으로 본다.
+async function ownInstead(label) {
+  const list = await listCameras();
+  if (BORROWED.test(label ?? list[0]?.label ?? '')) return list.find(c => c.label && !BORROWED.test(c.label))?.deviceId;
 }
 
 function guessFacing(track) {
@@ -66,14 +75,17 @@ async function playVideo(video, track) {
 
 export async function openCamera({ facing = 'user', deviceId } = {}) {
   if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-    throw new CameraError(navigator.isSecureContext === false ? 'insecure' : 'unsupported');
+    throw new CameraError(window.isSecureContext ? 'unsupported' : 'insecure');
   }
-  const stream = await getStream(facing, deviceId);
+  const auto = !deviceId && !matchMedia('(pointer: coarse)').matches;   // PC에서 직접 고르지 않았을 때
+  if (auto) deviceId = await ownInstead();   // 전에 허용했으면 이름이 보여, 폰을 깨우지 않고 바로 고른다
+  let stream = await getStream(facing, deviceId);
+  if (auto) {   // 처음 허용한 때는 켜 봐야 이름을 안다
+    const own = await ownInstead(stream.getVideoTracks()[0]?.label ?? '');
+    if (own) { stream.getTracks().forEach(t => t.stop()); stream = await getStream(facing, own); }
+  }
   const track = stream.getVideoTracks()[0];
-  if (!track) {
-    stream.getTracks().forEach(t => t.stop());
-    throw new CameraError('busy');
-  }
+  if (!track) throw new CameraError('busy');
   const video = document.createElement('video');
   video.muted = true;
   video.defaultMuted = true;
