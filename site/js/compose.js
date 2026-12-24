@@ -60,18 +60,20 @@ export const FONTS = [
   { id: 'Bagel Fat One', name: '통통', weight: 400 }, { id: 'NanumSquareRound', name: '또박또박', weight: 800 },
   { id: 'Gaegu', name: '손글씨', weight: 700, fit: 1.25 }, { id: 'Gowun Batang', name: '편지', weight: 700 },
 ];
-const fontCss = (id, size) => `${FONTS.find(f => f.id === id)?.weight ?? 700} ${size}px "${id}"`;
+// 프레임 글자에만 쓰는 제목 글꼴. 쓰는 글자만 추려 두어 손님이 적는 글에는 쓰지 않는다
+const TITLE_FONTS = ['Playball', 'Song Myung'];
+const fontCss = (id, size) => `${TITLE_FONTS.includes(id) ? 400 : FONTS.find(f => f.id === id)?.weight ?? 700} ${size}px "${id}"`;
 
 // 캔버스에 쓸 그림과 글꼴을 미리 준비하고, 못 받은 것의 이름을 돌려준다. 글꼴은 쓰는 글자 조각만 받는다. small은 사진을 꾸미지 않은 작은 견본용.
 // late: 저장할 때만 준다. 이것이 끝나면 더 기다리지 않는다.
 export async function prepare(doc, small = false, late = null) {
-  const f = frameOf(doc), list = [[artOf(f, small), '프레임 그림'], [letterOf(f, doc.lang).src, '프레임 글자']];
+  const f = frameOf(doc), list = [[artOf(f, small), '프레임 그림']], title = lang => { const t = letterOf(f, lang, doc.font); return [t.font, t.print]; };
   const soon = job => late ? Promise.race([job, late]) : job;
   if (f.over?.includes('bow-top')) list.push([OVER.bow, '프레임 장식']);
   if (f.over?.includes('snow-cuts')) list.push([OVER.snow, '프레임 장식']);
   for (const s of doc.stickers) list.push([s.src, '스티커']);
   if (!small) list.push(...doc.cuts.map(c => [sceneSrc(c), '배경']));
-  const fonts = [[doc.font ?? f.font, (doc.date || !late ? dateText() : '') + doc.text.trim()], ...doc.stickers.filter(s => s.text).map(s => [s.font, s.text])];
+  const fonts = [title(doc.lang), [doc.font ?? f.font, (doc.date || !late ? dateText() : '') + doc.text.trim()], ...doc.stickers.filter(s => s.text).map(s => [s.font, s.text])];
   const jobs = [
     ...list.filter(([src]) => src).map(async ([src, name]) => await soon(loadImage(src)) ? null : name),
     // 글꼴 목록(CSS)을 못 받았으면 load는 빈손으로 성공하므로, 목록에 있는지도 본다
@@ -79,7 +81,7 @@ export async function prepare(doc, small = false, late = null) {
   ];
   if (!small) {
     jobs.push(soon(loadProps(doc)).then(ok => ok ? null : '소품'));
-    for (const lang of ['ko', 'en']) loadImage(letterOf(f, lang).src);   // 언어를 넘길 때 글자가 잠깐 비지 않게 짝도 받되 기다리지는 않는다
+    for (const lang of ['ko', 'en']) { const [id, t] = title(lang); document.fonts.load(fontCss(id, 40), t).catch(() => {}); }   // 언어를 넘길 때 글자가 잠깐 비지 않게 짝도 받되 기다리지는 않는다
   }
   return [...new Set((await Promise.all(jobs)).filter(Boolean))];
 }
@@ -220,21 +222,37 @@ const round = (path, x, y, w, h, r) => path.roundRect ? path.roundRect(x, y, w, 
 
 function footer(ctx, L, frame, doc) {
   const words = doc.text.trim();   // 빈칸만 넣은 문구는 없는 것으로 본다
-  const letter = ready(letterOf(frame, doc.lang).src), font = doc.font ?? frame.font, fit = FONTS.find(f => f.id === font)?.fit ?? 1, cx = L.w * (frame.x ?? .5), ratio = letter ? letter.naturalHeight / letter.naturalWidth : 0;
+  const title = letterOf(frame, doc.lang, doc.font), font = doc.font ?? frame.font, fitOf = id => FONTS.find(f => f.id === id)?.fit ?? 1, fit = fitOf(font), cx = L.w * (frame.x ?? .5), room = L.w * (frame.textW ?? .58);
   // 긴 문구는 눌러 찌그러뜨리지 않고 글자 크기를 줄여 폭에 맞춘다
   const write = (text, size, y, room) => {
     size *= fit; ctx.font = fontCss(font, size);
     const w = ctx.measureText(text).width; if (w > room) ctx.font = fontCss(font, size * room / w);
     ctx.fillText(text, cx, y);
   };
+  // 프레임 글자. 자간은 글자를 하나씩 놓아 준다(사파리의 캔버스에는 letterSpacing이 없다)
+  const head = (y, k) => {
+    const all = title.track ? [...title.print] : [title.print];
+    let size = title.size * fitOf(title.font) * k, wide, sum;
+    const measure = () => { ctx.font = fontCss(title.font, size); wide = all.map(c => ctx.measureText(c).width + size * title.track); sum = wide.reduce((a, b) => a + b) - size * title.track; };
+    measure(); if (sum > room) { size *= room / sum; measure(); }
+    ctx.save();
+    if (frame.mark === 'stamp') {
+      const w = sum + 48 * k, h = 76 * k, p = new Path2D(); round(p, cx - w / 2, y - h / 2, w, h, 12 * k); ctx.strokeStyle = frame.ink; ctx.lineWidth = 4 * k; ctx.stroke(p);
+    }
+    if (frame.mark === 'label') { const w = 520 * k, h = 100 * k, p = new Path2D(); round(p, cx - w / 2, y - h / 2, w, h, 6 * k); ctx.fill(p); ctx.fillStyle = frame.color; }
+    // 글꼴마다 기준선이 달라 가운데는 실제 글자 높이로 맞춘다
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    const m = ctx.measureText(title.print), base = y + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
+    let x = cx - sum / 2; all.forEach((c, i) => { ctx.fillText(c, x, base); x += wide[i]; });
+    ctx.restore();
+  };
   ctx.fillStyle = frame.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   let k = L.w / 1200;
   if (frame.at) {   // 무늬 띠가 있는 배경은 아래에서 잰 자리에 놓고 글은 한 줄로 쓴다
-    const w = (frame.letterW ?? 560) * k;
-    if (letter) ctx.drawImage(letter, cx - w / 2, L.h - frame.at.letter * k - w * ratio / 2, w, w * ratio);
+    head(L.h - frame.at.letter * k, k);
     return write([words, doc.date && dateText()].filter(Boolean).join('   '), 44 * k, L.h - frame.at.line * k, L.w * .86);
   }
-  const t = frame.textScale ?? 1, room = L.w * (frame.textW ?? .58);
+  const t = frame.textScale ?? 1;
   // wrap: 옆 그림 때문에 폭을 넓힐 수 없는 프레임은 긴 문구를 둘로 나눈다. 되도록 띄어 쓴 곳에서, 두 줄의 길이가 비슷하게.
   const split = () => {
     ctx.font = fontCss(font, 54 * t * k * fit); const wide = s => ctx.measureText(s).width, all = [...words];
@@ -244,11 +262,11 @@ function footer(ctx, L, frame, doc) {
     return [all.slice(0, i).join('').trim(), all.slice(i).join('').trim()];
   };
   const lines = [...(words ? split() : []).map((s, _, all) => [s, 54 * t, (all[1] ? 57 : 64) * t]), doc.date && [dateText(), 38 * t, 46 * t]].filter(Boolean);
-  const w = letter ? frame.letterW ?? 560 : 0, gap = lines.length ? frame.letterGap ?? 12 : 0, total = w * ratio + gap + lines.reduce((n, l) => n + l[2], 0);
+  const tall = frame.mark ? 76 : title.size, gap = lines.length ? frame.letterGap ?? 16 : 0, total = tall + gap + lines.reduce((n, l) => n + l[2], 0);
   k = Math.min(k, L.foot.h * .8 / total);   // 띠가 낮은 레이아웃에서는 전체를 줄여 숨 쉴 자리를 남긴다
   let y = L.foot.y + (L.foot.h - total * k) / 2 + (frame.letterY ?? 0) * k;
-  if (letter) ctx.drawImage(letter, cx - w * k / 2, y, w * k, w * k * ratio);
-  y += (w * ratio + gap) * k;
+  head(y + tall * k / 2, k);
+  y += (tall + gap) * k;
   for (const [text, size, lh] of lines) { write(text, size * k, y + lh * k / 2, room); y += lh * k; }
 }
 

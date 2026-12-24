@@ -1,5 +1,6 @@
 // 시뮬레이터의 보통 사파리(자동화 모드 아님)에서 진짜 터치로 '사진 저장' > 'Save Image'를 누르고, 사진 앱에 들어간 파일을 다시 푼다.
 // 사용: IOS=18 node check/ipad-save.mjs ipad|iphone   꾸미기까지는 끼워 넣은 스크립트가 하고, 저장부터는 SavePhoto.swift가 손가락으로 한다.
+// 프레임 글자는 아이폰에서 한글(Song Myung), 아이패드에서 영어(Playball)다.
 import { execFileSync, spawn } from 'node:child_process';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';
 import { decode, samePicture } from './saved.mjs';
@@ -19,10 +20,10 @@ try {
   await until(() => !$('pick').hidden && document.querySelectorAll('.shot').length === 4); $('to-deco').click();
   await new Promise(r => setTimeout(r, 2500)); $('tab-stickers').click(); await new Promise(r => setTimeout(r, 500));
   [...document.querySelectorAll('#tabbody .opt')].find(b => [b.textContent.trim(), b.getAttribute('aria-label')].includes('눈사람')).click();
-  await until(() => document.querySelector('.stk.on')); $('letter-next').click(); await new Promise(r => setTimeout(r, 1000));
+  await until(() => document.querySelector('.stk.on')); ${kind === 'iphone' ? "$('letter-next').click();" : ''} await new Promise(r => setTimeout(r, 1000));
   $('tab-text').click(); await new Promise(r => setTimeout(r, 500)); const line = document.querySelector('input[name=line]'); if (!line) throw Error('아래 글씨 칸이 없다');
   line.value = '우리 네 번째 겨울'; line.dispatchEvent(new Event('input', { bubbles: true })); line.dispatchEvent(new Event('change', { bubbles: true }));
-  [...document.querySelectorAll('#tabbody .opt')].find(b => b.textContent.trim() === '손글씨').click(); await new Promise(r => setTimeout(r, 1500)); $('finish').click(); await until(() => !$('result').hidden);
+  await new Promise(r => setTimeout(r, 1500)); $('finish').click(); await until(() => !$('result').hidden);
   await tell('/result', await (await fetch($('photo').src)).blob());
 } catch (e) { await tell('/failed', String(e && e.stack || e)); }`;   // 사이트의 보안 정책을 그대로 두려고 같은 출처의 파일로 준다
 let got, failed;

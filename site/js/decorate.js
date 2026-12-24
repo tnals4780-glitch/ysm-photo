@@ -335,9 +335,10 @@ export function createEditor({ $, toast, shapeOf }) {
         }));
         return box;
       };
-      const setLine = id => { change(() => { doc.font = id; }); prepare(doc).then(redraw); };
+      // 아래 띠 전체의 글꼴. 고른 것을 다시 누르면 프레임의 원래 조판으로 돌아간다
+      const setLine = id => { change(() => { doc.font = doc.font === id ? null : id; }); prepare(doc).then(redraw); panel(); };
       return [
-        ...(cut == null ? [group('아래에 넣을 한 줄', line, fonts(doc.font ?? frameOf(doc).font, setLine)), toggle(`날짜 넣기 (${dateText()})`, doc.date, v => { doc.date = v; })] : []),
+        ...(cut == null ? [group('아래에 넣을 한 줄', line, fonts(doc.font, setLine)), toggle(`날짜 넣기 (${dateText()})`, doc.date, v => { doc.date = v; })] : []),
         group('사진 위에 붙일 글씨', el('div', { className: 'row' }, free, add), fonts(cur.font, id => edit('font', id, true)), inks(cur.color, c => edit('color', c, true))), tools(''),
       ];
     },
