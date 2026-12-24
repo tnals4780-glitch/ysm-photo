@@ -15,7 +15,8 @@ jobs:
       matrix:
         include:
           - { name: intel-safari, os: macos-15-intel, list: 'mac-safari:' }
-          - { name: ios18, os: macos-15, list: 'iphone:18 ipad:18' }
+          - { name: iphone18, os: macos-15-intel, list: 'iphone:18' }
+          - { name: ipad18, os: macos-15-intel, list: 'ipad:18' }
           - { name: ios26, os: macos-26, list: 'iphone:26 ipad:26' }
     steps:
       - uses: actions/checkout@v4
