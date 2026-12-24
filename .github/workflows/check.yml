@@ -5,30 +5,34 @@ on:
 permissions:
   contents: read
 jobs:
+  # 맥 컴퓨터가 붐비면 줄만 서다 취소된다. 서로 다른 종류의 맥 세 대에 나누고, 한 대에서 차례로 돌린다.
   mac:
     if: contains(github.event.head_commit.message, 'mac')
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { kind: mac-safari, os: macos-15, ios: '' }
-          - { kind: iphone, os: macos-15, ios: '26' }
-          - { kind: ipad, os: macos-15, ios: '26' }
-          - { kind: iphone, os: macos-15, ios: '18' }
-          - { kind: ipad, os: macos-15, ios: '18' }
+          - { name: a, os: macos-15, list: 'ipad:26 iphone:26 mac-safari:' }
+          - { name: b, os: macos-15-intel, list: 'mac-safari: ipad:18 iphone:18' }
+          - { name: c, os: macos-26, list: 'mac-safari: ipad:26 iphone:26' }
     steps:
       - uses: actions/checkout@v4
       - run: sudo safaridriver --enable
-      - run: sw_vers; system_profiler SPDisplaysDataType | grep -i resolution || true; which chromedriver || true
-      - run: node check/device.mjs ${{ matrix.kind }}
-        env: { IOS: "${{ matrix.ios }}" }
+      - run: sw_vers; system_profiler SPDisplaysDataType | grep -i resolution || true; xcrun simctl list runtimes | tail -6
+      - run: |
+          bad=0
+          for one in ${{ matrix.list }}; do
+            k=${one%%:*}; v=${one##*:}
+            IOS=$v node check/device.mjs $k || bad=1
+            mv "out/$k" "out/$k$v" 2>/dev/null || true
+            pkill safaridriver || true; xcrun simctl shutdown all || true
+          done
+          exit $bad
       - if: always()
         uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.kind }}${{ matrix.ios }}
-          path: out
+        with: { name: "apple-${{ matrix.name }}", path: out, retention-days: 1 }
   android:
     if: contains(github.event.head_commit.message, 'android')
     runs-on: ubuntu-latest
@@ -37,8 +41,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { kind: android, profile: pixel_7, gpu: swangle_indirect, nogl: '' }
-          - { kind: tablet, profile: pixel_tablet, gpu: swangle_indirect, nogl: '' }
+          - { kind: android, profile: pixel_7 }
+          - { kind: tablet, profile: pixel_tablet }
     steps:
       - uses: actions/checkout@v4
       - run: |
@@ -53,23 +57,25 @@ jobs:
           profile: ${{ matrix.profile }}
           ram-size: 4096M
           disable-animations: true
-          emulator-options: -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
+          emulator-options: -no-window -gpu swangle_indirect -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
           script: bash check/android.sh ${{ matrix.kind }}
-        env: { NOGL: "${{ matrix.nogl }}" }
       - if: always()
         uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.kind }}-${{ matrix.gpu }}
-          path: out
+        with: { name: "${{ matrix.kind }}", path: out, retention-days: 1 }
   firefox:
     if: contains(github.event.head_commit.message, 'firefox')
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
-      - run: node check/device.mjs firefox
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgl1-mesa-dri libegl1 fonts-noto-cjk && xvfb-run -a -s '-screen 0 1600x1000x24' node check/device.mjs firefox
+      - if: runner.os == 'Windows'
+        run: node check/device.mjs firefox
       - if: always()
         uses: actions/upload-artifact@v4
-        with:
-          name: firefox
-          path: out
+        with: { name: "firefox-${{ runner.os }}", path: out, retention-days: 1 }

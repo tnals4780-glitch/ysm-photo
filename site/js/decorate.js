@@ -170,11 +170,11 @@ export function createEditor({ $, toast, shapeOf }) {
   }
   function noteText() {
     const who = cut == null ? ALL : [cut], none = (list, why) => list.length ? (cut == null ? `${list.map(i => i + 1).join(', ')}번 컷에서는 ` : '이 컷에서는 ') + why : '';
+    if (!beautyEngine().ok) return '이 브라우저에서는 배경, 얼굴 보정, 색감, 소품을 쓸 수 없어요. 프레임과 스티커는 그대로 쓸 수 있어요.';
     if (tab === 'bg') {
       const set = who.filter(i => doc.cuts[i].bg);
       return set.some(i => shots[i].person === undefined) ? '사람을 오려내는 중이에요.' : none(set.filter(i => !shots[i].person), '사람을 찾지 못해 배경을 바꿀 수 없어요.');
     }
-    if (!beautyEngine().ok) return '이 브라우저에서는 얼굴 보정과 색감, 소품을 쓸 수 없어요. 프레임과 스티커는 그대로 쓸 수 있어요.';
     if (faceState === 'fail') return '얼굴 인식을 불러오지 못했어요. 색감은 쓸 수 있어요.';
     if (who.some(i => !shots[i].faces)) return '얼굴을 찾고 있어요.';
     return none(who.filter(i => !shots[i].faces.length), tab === 'props' ? '얼굴을 찾지 못해 소품을 씌울 수 없어요.' : '얼굴을 찾지 못했어요. 색감은 쓸 수 있어요.');
@@ -227,6 +227,7 @@ export function createEditor({ $, toast, shapeOf }) {
       return [seg('모양', Object.entries(LAYOUTS).map(([id, l]) => [id, shapeOf(l), l.name]), doc.layout, id => { change(() => { doc.layout = id; aimCuts(doc, shots); }); zoom = 1; cutRow(); layout(); panel(); }, 'shapes'), box];
     },
     bg() {
+      if (!beautyEngine().ok) return [noteLine()];   // 사람 오려내기도 WebGL이 있어야 돌아간다
       const box = el('div', { className: 'tiles scenes' }, ...SCENES.map(s => {
         let face = s.thumb && pic(s.thumb);
         if (s.color) { face = el('i', { className: 'plain' }); face.style.background = s.color; }
@@ -344,7 +345,7 @@ export function createEditor({ $, toast, shapeOf }) {
   }
   function panel() {
     const top = body.scrollTop, kids = PANELS[tab]().filter(Boolean), keys = PER_CUT[tab];
-    if (keys && (tab === 'bg' || beautyEngine().ok)) {
+    if (keys && beautyEngine().ok) {
       if (cut == null) kids.unshift(el('p', { className: 'hint' }, '네 컷에 똑같이 들어가요.'));
       else kids.push(el('button', { type: 'button', className: 'btn', onclick() {
         change(() => doc.cuts.forEach(c => { for (const k of keys) c[k] = structuredClone(now()[k]); })); cutPeople();

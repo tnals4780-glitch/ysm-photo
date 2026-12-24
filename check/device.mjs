@@ -36,7 +36,7 @@ if (ios) {
   say(sh(`xcrun simctl boot ${device.udid}`)); say(sh(`xcrun simctl bootstatus ${device.udid} -b | tail -1`));
   caps = { browserName: 'Safari', platformName: 'iOS', 'safari:useSimulator': true, 'safari:deviceUDID': device.udid };
 } else if (kind === 'mac-chrome') caps = { browserName: 'chrome', 'goog:chromeOptions': { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--no-first-run'] } };
-else if (fox) caps = { browserName: 'firefox', 'moz:firefoxOptions': { args: ['-headless', '--width=1440', '--height=900'], prefs: { 'media.navigator.streams.fake': true, 'media.navigator.permission.disabled': true } } };
+else if (fox) caps = { browserName: 'firefox', 'moz:firefoxOptions': { args: [...(process.env.DISPLAY ? [] : ['-headless']), '--width=1440', '--height=900'], prefs: { 'webgl.force-enabled': true, 'webgl.disabled': false, 'webgl.angle.force-warp': process.platform === 'win32', 'media.navigator.streams.fake': true, 'media.navigator.permission.disabled': true } } };
 else if (android) caps = { browserName: 'chrome', 'goog:chromeOptions': { androidPackage: 'com.android.chrome', args: ['--no-first-run', '--disable-fre', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', ...(process.env.NOGL ? ['--disable-3d-apis'] : [])] } };
 
 let sid;
@@ -115,11 +115,14 @@ try {
     await label('.seg label', '끄기'); await wait(900); const off = await pixels(); await label('.seg label', '또렷하게'); await wait(900); const on = await pixels(); check(diff(off, on) > .2, `보정이 들어간다 (${diff(off, on).toFixed(2)})`);
   } else say('보정 안내: ' + await js(() => document.getElementById('tabbody').innerText.replace(/\s+/g, ' ').slice(0, 200)));
   await shot('beauty'); say('> 배경');
-  await js(() => document.querySelectorAll('#cuts input')[1].click()); await tap('#tab-bg'); await wait(700); const plain = await pixels(); await label('#tabbody .opt', '눈 마을');
+  await js(() => document.querySelectorAll('#cuts input')[1].click()); await tap('#tab-bg'); await wait(700);
+  if (!gl) for (const id of ['bg', 'color', 'props']) { await tap('#tab-' + id); await wait(300); check(await js(() => /쓸 수 없어요/.test(document.getElementById('tabbody').textContent) && !document.querySelector('#tabbody .opt')), '쓸 수 없는 탭은 감추고 알린다 ' + id); }
+  else { const plain = await pixels(); await label('#tabbody .opt', '눈 마을');
   const cutMs = await until(() => document.querySelector('.facenote')?.hidden, 90000, '사람 오려내기'); await wait(900); const scene = await pixels(); check(diff(plain, scene) > 6, `배경이 바뀐다 (${diff(plain, scene).toFixed(1)}, ${(cutMs / 1000).toFixed(1)}초)`); await shot('bg');
   await tap('#tab-props'); await label('#tabbody .opt', '산타 모자'); await wait(1500); const hat = await pixels(); check(diff(scene, hat) > .4, `소품이 씌워진다 (${diff(scene, hat).toFixed(2)})`); await shot('props');
   const none = await js(() => [...document.querySelectorAll('#tabbody .opt')].some(b => b.textContent.trim() === '없음'));
   if (none) { await js(() => document.querySelector('#tabbody .opt').click()); await wait(900); check(diff(scene, await pixels()) < .2, '없음을 누르면 소품이 빠진다'); await label('#tabbody .opt', '산타 모자'); }
+  }
   await tap('#tab-stickers'); await label('#tabbody .opt', '눈사람'); await until(() => !!document.querySelector('.stk.on'), 8000, '스티커'); await wait(500);
   const box = () => js(() => { const r = document.querySelector('.stk.on').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }), a = await box(), b = { x: a.x + (await js(() => innerWidth / 2) > a.x ? 70 : -70), y: a.y - 50 };
   await js(() => { ev.length = 0; ev0 = performance.now(); }); await drag(a, b); await wait(400); if (ios) say(sh(`xcrun simctl io ${device.udid} screenshot ${path.join(out, 'drag-device.png')}`).slice(0, 100)); const c = await box(); check(Math.hypot(c.x - b.x, c.y - b.y) < 6, `스티커가 손을 따라온다 (${Math.round(c.x - a.x)}, ${Math.round(c.y - a.y)}) ${Math.hypot(c.x - b.x, c.y - b.y) < 6 ? '' : await js(() => ev.join(' ') || '신호 없음')}`);
