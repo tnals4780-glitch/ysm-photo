@@ -4,7 +4,7 @@
 
 바로 쓰기: https://tnals4780-glitch.github.io/ysm-photo/
 
-- 6장을 찍어 4장을 고르고 프레임, 얼굴 보정, 색감, 소품, 스티커, 글씨로 꾸밉니다.
+- 6장을 찍어 4장을 고르고 프레임, 배경, 얼굴 보정, 색감, 소품, 스티커, 글씨, 그림으로 꾸밉니다. 배경, 보정, 색감, 소품은 컷마다 다르게 고를 수 있습니다.
 - 사진은 쓰는 사람의 기기 안에서만 처리합니다. 서버로 보내지 않습니다.
 - "폰으로 받기"를 누르면 PC와 폰이 직접 연결되어 사진을 주고받습니다. 이때만 두 기기를 찾아 주는 공개 서버(PeerJS, 구글 STUN)에 접속하고, 사진은 그 서버를 거치지 않습니다.
 
@@ -23,8 +23,9 @@
 | 이름 | 라이선스 |
 |---|---|
 | MediaPipe Tasks Vision, Face Landmarker 모델 | Apache-2.0 |
+| MediaPipe Selfie Segmenter 모델 | Apache-2.0 |
+| [libheif-js 1.23.7](https://github.com/catdad-experiments/libheif-js) | LGPL-3.0 |
 | PeerJS, gifenc, QR Code Generator for JavaScript | MIT |
 | Bagel Fat One, Gaegu, Gowun Batang, 나눔스퀘어라운드 | SIL OFL 1.1 |
-| [libheif-js 1.23.7](https://github.com/catdad-experiments/libheif-js) | LGPL-3.0 |
 
 QR Code는 DENSO WAVE INCORPORATED의 등록상표입니다.

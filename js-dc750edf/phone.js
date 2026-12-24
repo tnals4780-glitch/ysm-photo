@@ -1,6 +1,6 @@
 // 폰으로 사진 보내기. 사진은 두 기기 사이로만 오간다.
 
-const OPEN_FOR = 10 * 60 * 1000, CONNECT_WITHIN = 20000;
+const OPEN_FOR = 10 * 60 * 1000, CONNECT_WITHIN = 20000, ARRIVE_WITHIN = 60000;
 // PeerJS 기본값에는 중계(TURN) 서버가 들어 있다. 사진이 다른 서버를 거치지 않게 주소만 알려 주는 STUN만 쓴다.
 const RTC = { config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] } };
 
@@ -30,14 +30,15 @@ export async function sendToPhone(blob, onState) {
 }
 
 export async function receiveFromPc(id, onState) {
-  let peer, clock;
-  const late = new Promise((_, no) => { clock = setTimeout(no, CONNECT_WITHIN, Error('timeout')); });
+  let peer, clock, limit;
+  const late = new Promise((_, no) => { limit = ms => { clearTimeout(clock); clock = setTimeout(no, ms, Error('timeout')); }; });
+  limit(CONNECT_WITHIN);
   try {
     peer = await Promise.race([openPeer(), late]);
     const conn = peer.connect(id, { reliable: true });
     const data = await Promise.race([late, new Promise((ok, no) => {
-      peer.on('error', no);
-      conn.on('open', () => { clearTimeout(clock); onState('receiving'); });
+      peer.on('error', no); conn.on('error', no);
+      conn.on('open', () => { limit(ARRIVE_WITHIN); onState('receiving'); });   // 이어진 뒤 보내는 쪽이 멈춰도 끝없이 기다리지 않는다
       conn.on('data', ok);
       conn.on('close', () => no(Error('incomplete')));
     })]);
